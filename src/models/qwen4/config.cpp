@@ -43,10 +43,18 @@ const Json& companion(const artifact::Directory& directory, const char* name) {
 
 TextConfig text_config(const Json& c) {
     const bool dense = c.at("model_type") == "qwen4_text" || c.at("model_type") == "qwen4";
-    expect(c, "hidden_act", "silu");
-    expect(c, "tie_word_embeddings", false);
-    expect(c, "attention_bias", false);
-    expect(c, "mamba_ssm_dtype", "float32");
+    // Artifacts converted before the hidden_act/output_gate_type schema carry gdn_gate_silu instead.
+    const auto gate = c.contains("output_gate_type") && !c.at("output_gate_type").is_null()
+                          ? c.at("output_gate_type")
+                          : c.contains("hidden_act")
+                                ? c.at("hidden_act")
+                                : (c.contains("gdn_gate_silu") && c.at("gdn_gate_silu").get<bool>()
+                                       ? Json(std::string("silu"))
+                                       : Json(std::string("sigmoid")));
+    if (c.contains("hidden_act")) expect(c, "hidden_act", "silu");
+    if (c.contains("tie_word_embeddings")) expect(c, "tie_word_embeddings", false);
+    if (c.contains("attention_bias")) expect(c, "attention_bias", false);
+    if (c.contains("mamba_ssm_dtype")) expect(c, "mamba_ssm_dtype", "float32");
 
     TextConfig out{};
     out.hidden       = dimension(c, "hidden_size");
@@ -57,9 +65,6 @@ TextConfig text_config(const Json& c) {
     out.gdn = {dimension(c, "linear_num_key_heads"), dimension(c, "linear_num_value_heads"),
                dimension(c, "linear_key_head_dim"), dimension(c, "linear_value_head_dim"),
                dimension(c, "linear_conv_kernel_dim")};
-    const auto& gate = c.contains("output_gate_type") && !c.at("output_gate_type").is_null()
-                           ? c.at("output_gate_type")
-                           : c.at("hidden_act");
     if (gate == "sigmoid")
         out.gdn.output_gate_type = GdnOutputGate::Sigmoid;
     else if (gate == "silu")
@@ -67,7 +72,7 @@ TextConfig text_config(const Json& c) {
     else
         throw ArtifactError("unsupported Qwen4 GDN output_gate_type");
     const auto& rope = c.at("rope_parameters");
-    expect(rope, "rope_type", "default");
+    if (rope.contains("rope_type")) expect(rope, "rope_type", "default");
     const auto compression = dimension(c, "indexer_compress_ratio");
     const auto budget      = dimension(c, "indexer_budget");
     if (budget % compression)
@@ -83,7 +88,7 @@ TextConfig text_config(const Json& c) {
     if (dense)
         out.ffn = DenseFfnConfig{dimension(c, "intermediate_size")};
     else {
-        expect(c, "norm_topk_prob", true);
+        if (c.contains("norm_topk_prob")) expect(c, "norm_topk_prob", true);
         out.ffn = MoeConfig{dimension(c, "num_experts"), dimension(c, "num_experts_per_tok"),
                             dimension(c, "moe_intermediate_size"),
                             dimension(c, "shared_expert_intermediate_size")};
@@ -93,7 +98,9 @@ TextConfig text_config(const Json& c) {
     if (out.gdn.value_heads % out.gdn.key_heads || out.qsa.query_heads % out.qsa.kv_heads)
         throw ArtifactError("attention head counts must be divisible");
     auto& q          = out.qsa;
-    q.index_kv_heads = dimension(c, "indexer_kv_heads");
+    q.index_kv_heads = c.contains("indexer_kv_heads")
+                           ? dimension(c, "indexer_kv_heads")
+                           : dimension(c, "indexer_n_heads");
     if (q.index_heads % q.index_kv_heads)
         throw ArtifactError("index query heads must be divisible by key heads");
     const auto fraction = positive(rope, "partial_rotary_factor");
@@ -101,9 +108,11 @@ TextConfig text_config(const Json& c) {
     q.rotary_dim = static_cast<std::uint32_t>(double(q.head_dim) * fraction);
     if (!q.rotary_dim || q.rotary_dim % 2 || q.rotary_dim > q.index_dim)
         throw ArtifactError("rotary dimension must be even and fit both attention and index heads");
-    if (!rope.at("mrope_interleaved").is_boolean())
-        throw ArtifactError("mrope_interleaved must be boolean");
-    q.rope_interleaved   = rope.at("mrope_interleaved").get<bool>();
+    if (rope.contains("mrope_interleaved")) {
+        if (!rope.at("mrope_interleaved").is_boolean())
+            throw ArtifactError("mrope_interleaved must be boolean");
+        q.rope_interleaved = rope.at("mrope_interleaved").get<bool>();
+    }
     const auto& sections = rope.at("mrope_section");
     if (!sections.is_array() || sections.size() != q.rope_sections.size())
         throw ArtifactError("MRoPE requires three sections");
@@ -129,7 +138,9 @@ TextConfig text_config(const Json& c) {
     }
     const auto positions = c.contains("ple_layer_ids") && !c.at("ple_layer_ids").is_null()
                                ? c.at("ple_layer_ids")
-                               : Json::array();
+                               : c.contains("ple_layers") && !c.at("ple_layers").is_null()
+                                     ? c.at("ple_layers")
+                                     : Json::array();
     const auto eos_field = c.find("eos_token_id");
     if (eos_field != c.end() && !eos_field->is_null() &&
         !(eos_field->is_array() && eos_field->empty())) {
@@ -144,14 +155,16 @@ TextConfig text_config(const Json& c) {
     if (!positions.is_array() || positions.size() != 1)
         throw ArtifactError("Qwen4 supports at most one PLE layer");
     const auto layer  = artifact::require_u64(positions[0], "PLE layer", false);
-    const auto& shard = c.at("ple_shard_shape");
+    const auto& shard = c.contains("ple_shard_shape")
+                             ? c.at("ple_shard_shape")
+                             : Json::array({Json(0), Json(0)});
     if (layer >= layers || !shard.is_array() || shard.size() != 2)
         throw ArtifactError("invalid Qwen4 PLE geometry");
-    out.ple         = {static_cast<std::uint32_t>(layer),   dimension(c, "split_ngram_parts"),
+    out.ple         = {static_cast<std::uint32_t>(layer),   c.contains("split_ngram_parts") ? dimension(c, "split_ngram_parts") : 1u,
                        integer(shard[0], "PLE shard rows"), dimension(c, "ple_embed_dim"),
                        dimension(c, "ngram_size"),          dimension(c, "heads_per_ngram"),
-                       integer(shard[1], "PLE row width"),  dimension(c, "ple_conv_kernel_size"),
-                       dimension(c, "ple_conv_dilation")};
+                       integer(shard[1], "PLE row width"),                       dimension(c, "ple_conv_kernel_size"),
+                       c.contains("ple_conv_dilation") ? dimension(c, "ple_conv_dilation") : 1u};
     const auto& ple = *out.ple;
     if (ple.ngram_size < 2 ||
         (ple.embedding % ple.row_width ||

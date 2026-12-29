@@ -415,15 +415,17 @@ bool RankProgramImpl::advance_layers(std::uint32_t end) {
             if (!f.run->advance_layer(f.layer)) return false;
             ++f.layer;
         }
-        // Core layers run `passes` times.
+        // Core layers run `passes` times. The cross-pass mixer lands before the layer reads, so
+        // the layer sees the mixed stack.
         for (std::uint32_t pass = 0; pass < loop->passes; ++pass) {
             f.run->loop_enter(pass);
             for (std::uint32_t layer = loop->core_begin; layer < loop->core_end; ++layer) {
-                if (!f.run->advance_layer(layer)) return false;
                 f.run->loop_mixer(layer, pass);
+                if (!f.run->advance_layer(layer)) return false;
             }
             f.run->loop_exit(pass);
         }
+        f.layer = loop->core_end;
         // Suffix layers run once.
         while (f.layer < end) {
             if (!f.run->advance_layer(f.layer)) return false;

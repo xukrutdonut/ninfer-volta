@@ -8,6 +8,7 @@
 #include "ninfer/ops/embedding.h"
 #include "ninfer/ops/indexing.h"
 #include "ninfer/ops/loop.h"
+#include "ninfer/ops/cast.h"
 #include <array>
 
 namespace ninfer::models::qwen4::execution {
@@ -265,43 +266,62 @@ bool TextRun::loop_active() const {
     return parameters_.profile->config.loop.has_value();
 }
 
+std::uint32_t TextRun::state_slot(std::uint32_t layer) const {
+    const auto& config = parameters_.profile->config;
+    const auto& loop   = config.loop;
+    if (!loop || !loop->looping() || !loop->core(layer))
+        return config.text.layers[layer].state_index;
+    const auto gdn = std::holds_alternative<GdnParameters>(parameters_.text.layers[layer].mixer);
+    const auto base  = gdn ? loop->gdn_visit_base : loop->qsa_visit_base;
+    const auto count = gdn ? loop->core_gdn : loop->core_qsa;
+    return base + loop->visit_ordinal[layer] + loop_pass_ * count;
+}
+
+void TextRun::refresh_attention_input(std::uint32_t layer) {
+    const auto& config = parameters_.profile->config.text;
+    const auto& p      = parameters_.text.layers[layer];
+    // The layer reads roots_.input: the HC-collapse of the residual the loop adapter just wrote.
+    ops::hc_stream_mean(roots_.residual, roots_.input, cuda_);
+    ops::hc_grouped_rmsnorm(roots_.residual, p.attention_hc.norm, config.norm_epsilon,
+                            roots_.normalized, cuda_);
+    if (needs_attention_mix(layer)) mix(p.attention_hc, roots_.attention_injection);
+}
+
 void TextRun::loop_enter(std::uint32_t pass) {
     const auto& loop = *parameters_.profile->config.loop;
     const auto& w    = *parameters_.model.definition().weights().loop;
     const auto W     = dimension(parameters_.profile->config.text.residual_width());
     const auto S     = dimension(parameters_.profile->config.text.hc.streams);
     const auto T     = batch_.tokens * batch_.batch;
-    // Allocate FP32 stack buffers on first pass.
-    if (!roots_.loop_state.data) {
-        roots_.loop_anchor = execution_.workspace.alloc(DType::FP32, {W, T});
-        roots_.loop_state  = execution_.workspace.alloc(DType::FP32, {W, T});
-    }
-    // Convert BF16 residual [h, S, m] → FP32 stack [W, m].
-    auto residual_view = roots_.residual.view({W, T});
-    copy_bytes({roots_.loop_anchor.data, roots_.loop_anchor.bytes(), roots_.loop_anchor.device},
-               {residual_view.data, residual_view.bytes(), residual_view.device}, cuda_);
-    auto scope = execution_.workspace.scope();
-    // Convert WeightIds to Tensors.
-    const auto state_norm_t = parameter_tensor(parameters_.model.weight(w.state_norm));
-    const auto anchor_norm_t = parameter_tensor(parameters_.model.weight(w.anchor_norm));
-    const auto down_t = parameter_tensor(parameters_.model.weight(w.down));
-    const auto up_t = parameter_tensor(parameters_.model.weight(w.up));
-    const auto state_gate_t = ops::LoopGateRow{
-        parameter_tensor(parameters_.model.weight(w.state_gate.base)),
-        parameter_tensor(parameters_.model.weight(w.state_gate.pass)),
-        parameter_tensor(parameters_.model.weight(w.state_gate.remaining))};
-    const auto mix_gate_t = ops::LoopGateRow{
-        parameter_tensor(parameters_.model.weight(w.mix_gate.base)),
-        parameter_tensor(parameters_.model.weight(w.mix_gate.pass)),
-        parameter_tensor(parameters_.model.weight(w.mix_gate.remaining))};
-    ops::loop_stack_entry(roots_.loop_anchor, roots_.loop_state, S,
-                          state_norm_t, anchor_norm_t, down_t, up_t,
-                          state_gate_t, mix_gate_t,
+    loop_pass_       = pass;
+    auto residual    = roots_.residual.view({W, T});
+    auto scope       = execution_.workspace.scope();
+    // The anchor is the residual the core sees on this pass; the previous pass's stack is the
+    // mixer's reference, and is zero on the first pass.
+    ops::cast_bf16_to_fp32(residual, roots_.loop_anchor, cuda_);
+    if (pass == 0)
+        cudaMemsetAsync(roots_.loop_previous.data, 0, roots_.loop_previous.bytes(), cuda_.stream());
+    const auto state_norm  = parameter_tensor(parameters_.model.weight(w.state_norm));
+    const auto anchor_norm = parameter_tensor(parameters_.model.weight(w.anchor_norm));
+    const auto down        = parameter_tensor(parameters_.model.weight(w.down));
+    const auto up          = parameter_tensor(parameters_.model.weight(w.up));
+    const auto gate_row    = [W, &loop, pass](const Tensor& base, const Tensor& table) {
+        return ops::LoopGateRow{base, table.slice(0, loop.pass_slot(pass), W),
+                                table.slice(0, loop.remaining_slot(pass), W)};
+    };
+    ops::loop_stack_entry(roots_.loop_anchor, roots_.loop_previous, S, state_norm, anchor_norm,
+                          down, up, gate_row(parameter_tensor(parameters_.model.weight(w.state_gate.base)),
+                                             parameter_tensor(parameters_.model.weight(w.state_gate.pass))),
+                          gate_row(parameter_tensor(parameters_.model.weight(w.mix_gate.base)),
+                                   parameter_tensor(parameters_.model.weight(w.mix_gate.pass))),
                           loop.entry_rms_match ? ops::LoopEntryScale::RmsMatch
                                                : ops::LoopEntryScale::ReferenceRms,
                           loop.delta_rms_match ? ops::LoopDeltaScale::RmsMatch
                                                : ops::LoopDeltaScale::Raw,
                           roots_.loop_state, execution_.workspace, cuda_.stream());
+    // The pass starts from the entry's stack: hand it to the BF16 residual the core reads.
+    ops::cast_fp32_to_bf16(roots_.loop_state, residual, cuda_);
+    refresh_attention_input(loop.core_begin);
 }
 
 void TextRun::loop_mixer(std::uint32_t layer, std::uint32_t pass) {
@@ -310,40 +330,49 @@ void TextRun::loop_mixer(std::uint32_t layer, std::uint32_t pass) {
     const auto W     = dimension(parameters_.profile->config.text.residual_width());
     const auto S     = dimension(parameters_.profile->config.text.hc.streams);
     const auto T     = batch_.tokens * batch_.batch;
-    // Find the mixer weights for this layer.
-    auto it = std::find(loop.mixer_layers.begin(), loop.mixer_layers.end(), layer);
+    const auto it    = std::find(loop.mixer_layers.begin(), loop.mixer_layers.end(), layer);
     if (it == loop.mixer_layers.end()) return;
-    const auto idx = std::distance(loop.mixer_layers.begin(), it);
-    const auto& m  = w.mixers[idx];
-    // Convert WeightIds to Tensors.
-    const auto norm_tensor = parameter_tensor(parameters_.model.weight(m.norm));
-    const auto down_tensor = parameter_tensor(parameters_.model.weight(m.down));
-    const auto up_tensor   = parameter_tensor(parameters_.model.weight(m.up));
-    const auto kappa_base  = parameter_tensor(parameters_.model.weight(m.kappa.base));
-    const auto kappa_pass  = parameter_tensor(parameters_.model.weight(m.kappa.pass));
-    // Slice gate rows by pass index: [7, W] → [W].
-    auto gate_row = [W, pass](const Tensor& t) -> ops::LoopGateRow {
-        return {t.slice(0, 0, W), t.slice(0, pass, W), t.slice(0, pass, W)};
+    const auto& m = w.mixers[std::distance(loop.mixer_layers.begin(), it)];
+    auto residual = roots_.residual.view({W, T});
+    auto scope    = execution_.workspace.scope();
+    // The previous core layer wrote the residual; the stack is the mixer's working value.
+    ops::cast_bf16_to_fp32(residual, roots_.loop_state, cuda_);
+    const auto norm  = parameter_tensor(parameters_.model.weight(m.norm));
+    const auto down  = parameter_tensor(parameters_.model.weight(m.down));
+    const auto up    = parameter_tensor(parameters_.model.weight(m.up));
+    const auto gate  = [W, &loop, pass](const Tensor& base, const Tensor& table) {
+        return ops::LoopGateRow{base, table.slice(0, loop.pass_slot(pass), W),
+                                table.slice(0, loop.remaining_slot(pass), W)};
     };
-    auto scope = execution_.workspace.scope();
-    ops::LoopMixDown down{norm_tensor, down_tensor};
-    auto u = execution_.workspace.alloc(DType::FP32, {up_tensor.ne[1], T});
-    auto stats = execution_.workspace.alloc(DType::FP32, {S * T});
-    ops::loop_stack_mix_project(roots_.loop_state, S, std::array{down}, u, stats, cuda_.stream());
-    ops::loop_stack_mix_apply(roots_.loop_state, S, u, 0, up_tensor,
-                              gate_row(kappa_base), gate_row(kappa_pass),
+    const std::array<ops::LoopMixDown, 1> mixers{ops::LoopMixDown{norm, down}};
+    ops::loop_stack_mix_project(roots_.loop_previous, S, mixers,
+                                roots_.loop_u, roots_.loop_stats, cuda_.stream());
+    ops::loop_stack_mix_apply(roots_.loop_state, S, roots_.loop_u, 0, up,
+                              gate(parameter_tensor(parameters_.model.weight(m.kappa.base)),
+                                   parameter_tensor(parameters_.model.weight(m.kappa.pass))),
+                              gate(parameter_tensor(parameters_.model.weight(m.gamma.base)),
+                                   parameter_tensor(parameters_.model.weight(m.gamma.pass))),
                               loop.delta_rms_match ? ops::LoopDeltaScale::RmsMatch
                                                    : ops::LoopDeltaScale::Raw,
                               execution_.workspace, cuda_.stream());
+    ops::cast_fp32_to_bf16(roots_.loop_state, residual, cuda_);
+    refresh_attention_input(layer);
 }
 
 void TextRun::loop_exit(std::uint32_t pass) {
-    const auto W = dimension(parameters_.profile->config.text.residual_width());
-    const auto T = batch_.tokens * batch_.batch;
-    // Convert FP32 stack [W, m] → BF16 residual [h, S, m].
-    auto residual_view = roots_.residual.view({W, T});
-    copy_bytes({residual_view.data, residual_view.bytes(), residual_view.device},
+    const auto& loop = *parameters_.profile->config.loop;
+    const auto W     = dimension(parameters_.profile->config.text.residual_width());
+    const auto T     = batch_.tokens * batch_.batch;
+    auto residual    = roots_.residual.view({W, T});
+    auto scope       = execution_.workspace.scope();
+    // The last core layer wrote the residual; the stack leaving the core is the next pass's
+    // reference, and the residual the suffix layers read.
+    ops::cast_bf16_to_fp32(residual, roots_.loop_state, cuda_);
+    copy_bytes({roots_.loop_previous.data, roots_.loop_previous.bytes(), roots_.loop_previous.device},
                {roots_.loop_state.data, roots_.loop_state.bytes(), roots_.loop_state.device}, cuda_);
+    ops::cast_fp32_to_bf16(roots_.loop_state, residual, cuda_);
+    // The core's last layer already combined into the residual and prepared core_end's input;
+    // the suffix reads that. No refresh here.
 }
 
 } // namespace ninfer::models::qwen4::execution
