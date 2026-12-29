@@ -10,5 +10,6 @@ namespace ninfer::models::qwen4::loading {
 [[nodiscard]] MtpWeights bind_mtp(Bindings&, const TextConfig&, const TextWeights&, ProposalHead);
 [[nodiscard]] dflash::Weights bind_dflash2(Bindings&, const Config&, const TextWeights&,
                                            ProposalHead);
+[[nodiscard]] LoopWeights bind_loop(Bindings&, const Config&);
 [[nodiscard]] qwen::FrontendResources bind_resources(artifact::Binder&, const Config&);
 } // namespace ninfer::models::qwen4::loading

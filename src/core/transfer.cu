@@ -9,6 +9,7 @@ namespace {
 
 cudaError_t submit_batch(void* const* destinations, const void* const* sources,
                          const std::size_t* sizes, std::size_t count, cudaStream_t stream) {
+#if CUDART_VERSION >= 12080
     cudaMemcpyAttributes attributes{};
     attributes.srcAccessOrder = cudaMemcpySrcAccessOrderStream;
     std::size_t first = 0;
@@ -21,6 +22,15 @@ cudaError_t submit_batch(void* const* destinations, const void* const* sources,
                                 &failed, stream);
 #else
     return cudaMemcpyBatchAsync(destinations, sources, sizes, count, &attributes, &first, 1, stream);
+#endif
+#else
+    // CUDA 12.4 fallback: sequential copies.
+    for (std::size_t i = 0; i < count; ++i) {
+        cudaError_t err = cudaMemcpyAsync(destinations[i], sources[i], sizes[i],
+                                          cudaMemcpyDefault, stream);
+        if (err != cudaSuccess) return err;
+    }
+    return cudaSuccess;
 #endif
 }
 

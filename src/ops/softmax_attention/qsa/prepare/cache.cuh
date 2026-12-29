@@ -10,6 +10,10 @@
 
 namespace ninfer::ops::detail::qsa {
 
+// Bring FP4 types into scope for the QSA prepare cache.
+using common::__NV_E2M1;
+using common::__nv_cvt_float2_to_fp4x2;
+
 template <KvCacheStorage Storage>
 inline constexpr auto kPrepareCacheProfile = kv_cache_profile_info(Storage);
 

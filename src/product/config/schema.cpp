@@ -15,6 +15,11 @@ constexpr FieldSpec kFields[] = {
     {Field::NgramTable, "model.ngram_table", "--ngram-table", "", "FILE",
      "Optional n-gram table override artifact (.ninfer); empty uses the base artifact.",
      Scope::Common},
+    {Field::LoopAdapter, "model.loop_adapter", "--loop-adapter", "", "FILE",
+     "Loop adapter overlay (.ninfer) a Qwen4 artifact runs on top of; empty runs unlooped.",
+     Scope::Common},
+    {Field::LoopPasses, "engine.loop_passes", "--loop-passes", "", "N",
+     "Extra passes over the looped core (0 uses the artifact's recommendation).", Scope::Common},
     {Field::ChatTemplate, "model.chat_template", "--chat-template", "", "FILE",
      "Chat template override; empty uses the artifact."},
     {Field::Vision, "model.vision", "--vision", "--no-vision", "", "Load Vision resources."},
@@ -435,6 +440,7 @@ FieldValue parse_field_value(Field field, const RawValue& value, bool command_li
     case Field::JsonSchemaFile:
         return text(value, true);
     case Field::NgramTable:
+    case Field::LoopAdapter:
     case Field::ChatTemplate:
     case Field::CostPresets:
     case Field::ApiKey:

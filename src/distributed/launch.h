@@ -15,6 +15,7 @@ struct WorkerBootstrap {
     std::map<std::string, std::string, std::less<>> environment;
     std::uint32_t shutdown_timeout_ms = 30'000;
     std::filesystem::path ngram_table;
+    std::filesystem::path loop_adapter;
 };
 
 [[nodiscard]] WorkerBootstrap read_worker_bootstrap();

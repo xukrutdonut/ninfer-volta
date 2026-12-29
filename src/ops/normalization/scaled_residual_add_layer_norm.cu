@@ -278,26 +278,28 @@ bool aligned_pack(const Tensor& x, const Tensor& update, const Tensor& gamma, co
 template <class Gamma>
 void launch_add(const Tensor& residual, const Tensor& update, const Tensor& gamma, Tensor& out,
                 cudaStream_t stream) {
-    const auto launch = [&]<int Width> {
+    auto launch = [&](auto Width_c) {
+        constexpr int Width = decltype(Width_c)::value;
         constexpr int block = 128;
         const int row_packs = residual.ne[0] / Width;
         const auto count    = std::int64_t(row_packs) * residual.ne[1];
         const int grid = std::min<std::int64_t>(common::div_up(count, std::int64_t(block)), 32768);
-        const auto submit = [&]<bool PowerOfTwo> {
+        auto submit = [&](auto PowerOfTwo_c) {
+            constexpr bool PowerOfTwo = decltype(PowerOfTwo_c)::value;
             scaled_add_kernel<block, Width, Gamma, PowerOfTwo><<<grid, block, 0, stream>>>(
                 static_cast<const Bf16*>(residual.data), static_cast<const Bf16*>(update.data),
                 static_cast<const Gamma*>(gamma.data), static_cast<Bf16*>(out.data), count,
                 row_packs, common::FastDivisorU31::make(row_packs));
         };
         if ((row_packs & (row_packs - 1)) == 0)
-            submit.template operator()<true>();
+            submit(std::integral_constant<bool, true>{});
         else
-            submit.template operator()<false>();
+            submit(std::integral_constant<bool, false>{});
     };
     if (aligned_pack(residual, update, gamma, out))
-        launch.template operator()<8>();
+        launch(std::integral_constant<int, 8>{});
     else
-        launch.template operator()<1>();
+        launch(std::integral_constant<int, 1>{});
 }
 
 template <class Gamma>
@@ -313,7 +315,10 @@ void launch_norm(const Tensor& residual, const Tensor& update, const Tensor& gam
     auto* ro              = static_cast<Bf16*>(out.data);
     auto* y               = static_cast<Bf16*>(norm.data);
     const float inverse_d = 1.f / static_cast<float>(d);
-    const auto launch     = [&]<int Block, int Width, int Items> {
+    auto launch = [&](auto Block_c, auto Width_c, auto Items_c) {
+        constexpr int Block = decltype(Block_c)::value;
+        constexpr int Width = decltype(Width_c)::value;
+        constexpr int Items = decltype(Items_c)::value;
         scaled_add_norm_tile<Block, Width, Items>
             <<<m, Block, 0, stream>>>(r, u, g, w, b, ro, y, d, inverse_d, eps);
     };
@@ -322,30 +327,30 @@ void launch_norm(const Tensor& residual, const Tensor& update, const Tensor& gam
     } else if (aligned_pack(residual, update, gamma, out) && operand::aligned(w, 16) &&
                operand::aligned(b, 16) && operand::aligned(y, 16)) {
         if (d <= 256)
-            launch.template operator()<32, 8, 1>();
+            launch(std::integral_constant<int, 32>{}, std::integral_constant<int, 8>{}, std::integral_constant<int, 1>{});
         else if (d <= 512)
-            launch.template operator()<64, 8, 1>();
+            launch(std::integral_constant<int, 64>{}, std::integral_constant<int, 8>{}, std::integral_constant<int, 1>{});
         else if (d <= 1024)
-            launch.template operator()<128, 8, 1>();
+            launch(std::integral_constant<int, 128>{}, std::integral_constant<int, 8>{}, std::integral_constant<int, 1>{});
         else if (d <= 2048)
-            launch.template operator()<128, 8, 2>();
+            launch(std::integral_constant<int, 128>{}, std::integral_constant<int, 8>{}, std::integral_constant<int, 2>{});
         else if (d <= 3072)
-            launch.template operator()<128, 8, 3>();
+            launch(std::integral_constant<int, 128>{}, std::integral_constant<int, 8>{}, std::integral_constant<int, 3>{});
         else
-            launch.template operator()<128, 8, 4>();
+            launch(std::integral_constant<int, 128>{}, std::integral_constant<int, 8>{}, std::integral_constant<int, 4>{});
     } else {
         if (d <= 32)
-            launch.template operator()<32, 1, 1>();
+            launch(std::integral_constant<int, 32>{}, std::integral_constant<int, 1>{}, std::integral_constant<int, 1>{});
         else if (d <= 128)
-            launch.template operator()<128, 1, 1>();
+            launch(std::integral_constant<int, 128>{}, std::integral_constant<int, 1>{}, std::integral_constant<int, 1>{});
         else if (d <= 512)
-            launch.template operator()<128, 1, 4>();
+            launch(std::integral_constant<int, 128>{}, std::integral_constant<int, 1>{}, std::integral_constant<int, 4>{});
         else if (d <= 1024)
-            launch.template operator()<128, 1, 8>();
+            launch(std::integral_constant<int, 128>{}, std::integral_constant<int, 1>{}, std::integral_constant<int, 8>{});
         else if (d <= 2048)
-            launch.template operator()<128, 1, 16>();
+            launch(std::integral_constant<int, 128>{}, std::integral_constant<int, 1>{}, std::integral_constant<int, 16>{});
         else
-            launch.template operator()<128, 1, 32>();
+            launch(std::integral_constant<int, 128>{}, std::integral_constant<int, 1>{}, std::integral_constant<int, 32>{});
     }
 }
 

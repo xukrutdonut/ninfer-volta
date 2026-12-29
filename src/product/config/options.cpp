@@ -371,6 +371,12 @@ ParsedOptions parse(int argc, char** argv, EntryPoint entry,
         case Field::NgramTable:
             engine.ngram_table_path = path();
             break;
+        case Field::LoopAdapter:
+            engine.loop_adapter_path = path();
+            break;
+        case Field::LoopPasses:
+            engine.loop_passes = u32();
+            break;
         case Field::ChatTemplate:
             engine.chat_template_path = path();
             break;

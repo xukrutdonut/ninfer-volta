@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <stdexcept>
+#include <type_traits>
 
 namespace ninfer::ops {
 namespace {
@@ -198,37 +199,38 @@ __launch_bounds__(Block) __global__
 template <int Block, int Items, class Alpha>
 void launch_vector(const Bf16* inputs, const Alpha* alphas, const Bf16* weight, Bf16* out, int d,
                    int taps, int m, float inverse_d, float eps, cudaStream_t stream) {
-    const auto launch = [&]<int FixedTaps> {
+    auto launch = [&](auto FixedTaps_c) {
+        constexpr int FixedTaps = decltype(FixedTaps_c)::value;
         weighted_rmsnorm_tile<Block, Items, FixedTaps>
             <<<m, Block, 0, stream>>>(inputs, alphas, weight, out, d / 8, taps, inverse_d, eps);
     };
     switch (taps) {
     case 1:
-        launch.template operator()<1>();
+        launch(std::integral_constant<int, 1>{});
         break;
     case 2:
-        launch.template operator()<2>();
+        launch(std::integral_constant<int, 2>{});
         break;
     case 3:
-        launch.template operator()<3>();
+        launch(std::integral_constant<int, 3>{});
         break;
     case 4:
-        launch.template operator()<4>();
+        launch(std::integral_constant<int, 4>{});
         break;
     case 5:
-        launch.template operator()<5>();
+        launch(std::integral_constant<int, 5>{});
         break;
     case 6:
-        launch.template operator()<6>();
+        launch(std::integral_constant<int, 6>{});
         break;
     case 7:
-        launch.template operator()<7>();
+        launch(std::integral_constant<int, 7>{});
         break;
     case 8:
-        launch.template operator()<8>();
+        launch(std::integral_constant<int, 8>{});
         break;
     default:
-        launch.template operator()<0>();
+        launch(std::integral_constant<int, 0>{});
         break;
     }
 }
@@ -256,22 +258,24 @@ void dispatch(const Tensor& inputs, const Tensor& alphas, const Tensor& weight, 
             // A wider CTA keeps one pack per lane across rows spanning 257–512 packs.
             launch_vector<512, 1>(x, a, w, y, d, taps, m, inverse_d, eps, stream);
     } else if (d <= 4096) {
-        const auto launch = [&]<int Block, int Items> {
+        auto launch = [&](auto Block_c, auto Items_c) {
+            constexpr int Block = decltype(Block_c)::value;
+            constexpr int Items = decltype(Items_c)::value;
             weighted_rmsnorm_tile<Block, Items, 0, Alpha, 1>
                 <<<m, Block, 0, stream>>>(x, a, w, y, d, taps, inverse_d, eps);
         };
         if (d <= 32)
-            launch.template operator()<32, 1>();
+            launch(std::integral_constant<int, 32>{}, std::integral_constant<int, 1>{});
         else if (d <= 128)
-            launch.template operator()<128, 1>();
+            launch(std::integral_constant<int, 128>{}, std::integral_constant<int, 1>{});
         else if (d <= 512)
-            launch.template operator()<128, 4>();
+            launch(std::integral_constant<int, 128>{}, std::integral_constant<int, 4>{});
         else if (d <= 1024)
-            launch.template operator()<128, 8>();
+            launch(std::integral_constant<int, 128>{}, std::integral_constant<int, 8>{});
         else if (d <= 2048)
-            launch.template operator()<128, 16>();
+            launch(std::integral_constant<int, 128>{}, std::integral_constant<int, 16>{});
         else
-            launch.template operator()<128, 32>();
+            launch(std::integral_constant<int, 128>{}, std::integral_constant<int, 32>{});
     } else {
         constexpr int block = 128;
         weighted_rmsnorm_scalar<block>

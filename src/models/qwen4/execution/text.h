@@ -43,6 +43,12 @@ public:
     void combine(std::uint32_t layer);
     void finish(Tensor sample, Tensor logits = {}, std::span<const std::int32_t> columns = {});
 
+    // Loop adapter hooks (no-op when no loop adapter).
+    void loop_enter(std::uint32_t pass);
+    void loop_mixer(std::uint32_t layer, std::uint32_t pass);
+    void loop_exit(std::uint32_t pass);
+    [[nodiscard]] bool loop_active() const;
+
     [[nodiscard]] Tensor& block_output() { return roots_.output; }
 
 

@@ -159,6 +159,37 @@ void launch(const SparseGqaInput<Ragged>& arguments, SparseGqaPlan plan,
 
 } // namespace
 
+template <class Arguments, KvCacheStorage S, bool R>
+struct GeometryLauncher {
+    Arguments a;
+    SparseGqaPlan plan;
+    SparseGqaLaunchPlan launch_plan;
+    int queries;
+    CudaExecutionView execution;
+    bool vector_cache;
+    template <class Geometry>
+    void operator()() const {
+        if (launch_plan.vector_cache)
+            launch<S, true, Geometry, R>(a, plan, launch_plan, queries, execution);
+        else
+            launch<S, false, Geometry, R>(a, plan, launch_plan, queries, execution);
+    }
+};
+
+template <class Arguments, KvCacheStorage S, bool R>
+struct StorageLauncher {
+    Arguments a;
+    SparseGqaPlan plan;
+    SparseGqaLaunchPlan launch_plan;
+    int queries;
+    CudaExecutionView execution;
+    bool vector_cache;
+    HeadCounts heads;
+    void operator()() const {
+        dispatch_head_geometry(heads, GeometryLauncher<Arguments, S, R>{a, plan, launch_plan, queries, execution, vector_cache});
+    }
+};
+
 template <class Arguments>
 void launch_sparse_gqa_instance(Arguments a, KvCacheStorage storage, HeadCounts heads,
                                 ContextBucket bucket, SparseGqaPlan plan, int queries,
@@ -168,29 +199,22 @@ void launch_sparse_gqa_instance(Arguments a, KvCacheStorage storage, HeadCounts 
         select_sparse_gqa_launch(storage, heads, bucket, plan,
                                  {a.tokens, Ragged ? 1 : a.batch, queries,
                                   execution.multiprocessor_count(), vector_cache, Ragged});
-    const auto dispatch = [&]<KvCacheStorage Storage>() {
-        dispatch_head_geometry(heads, [&]<class Geometry> {
-            if (launch_plan.vector_cache)
-                launch<Storage, true, Geometry, Ragged>(a, plan, launch_plan, queries, execution);
-            else
-                launch<Storage, false, Geometry, Ragged>(a, plan, launch_plan, queries, execution);
-        });
-    };
+    
     switch (storage) {
     case KvCacheStorage::BFloat16:
-        dispatch.template operator()<KvCacheStorage::BFloat16>();
+        StorageLauncher<Arguments, KvCacheStorage::BFloat16, Ragged>{a, plan, launch_plan, queries, execution, vector_cache, heads}();
         break;
     case KvCacheStorage::Fp8E4m3fnGroup128Ue8m0:
-        dispatch.template operator()<KvCacheStorage::Fp8E4m3fnGroup128Ue8m0>();
+        StorageLauncher<Arguments, KvCacheStorage::Fp8E4m3fnGroup128Ue8m0, Ragged>{a, plan, launch_plan, queries, execution, vector_cache, heads}();
         break;
     case KvCacheStorage::Int8Group64:
-        dispatch.template operator()<KvCacheStorage::Int8Group64>();
+        StorageLauncher<Arguments, KvCacheStorage::Int8Group64, Ragged>{a, plan, launch_plan, queries, execution, vector_cache, heads}();
         break;
     case KvCacheStorage::Nvfp4Group16:
-        dispatch.template operator()<KvCacheStorage::Nvfp4Group16>();
+        StorageLauncher<Arguments, KvCacheStorage::Nvfp4Group16, Ragged>{a, plan, launch_plan, queries, execution, vector_cache, heads}();
         break;
     case KvCacheStorage::Fp8KeyNvfp4Value:
-        dispatch.template operator()<KvCacheStorage::Fp8KeyNvfp4Value>();
+        StorageLauncher<Arguments, KvCacheStorage::Fp8KeyNvfp4Value, Ragged>{a, plan, launch_plan, queries, execution, vector_cache, heads}();
         break;
     default:
         throw std::invalid_argument("qsa_sparse_gqa: unsupported KV storage");

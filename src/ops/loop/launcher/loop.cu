@@ -18,6 +18,16 @@ unsigned int blocks(std::int64_t items, int per_block) {
     return static_cast<unsigned int>((items + per_block - 1) / per_block);
 }
 
+bool current_device_pascal() {
+    static int cc = [] {
+        int major = 0, minor = 0;
+        cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, 0);
+        cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, 0);
+        return major * 10 + minor;
+    }();
+    return cc == 60 || cc == 61;
+}
+
 const float* f32(const Tensor& t) { return static_cast<const float*>(t.data); }
 const __nv_bfloat16* bf16(const Tensor& t) { return static_cast<const __nv_bfloat16*>(t.data); }
 
@@ -315,7 +325,7 @@ void loop_mix_launch(Tensor& x, const Tensor& previous, const Tensor& norm, cons
     CUDA_CHECK(cudaGetLastError());
     const LowRankScaled input{bf16(previous), f32(norm), stats, nullptr, nullptr, nullptr, hidden, 1};
     project(input, single_down(down), hidden, columns, u, stream);
-    const Tensor ut(u, DType::FP32, {rank, columns});
+    const Tensor ut(u, Device::cuda(0), DType::FP32, {rank, columns});
     loop_mix_apply_launch(x, ut, 0, up, kappa, gamma, stream);
 }
 

@@ -100,6 +100,12 @@ StartupConfigurationView view(const LaunchOptions& launch, EntryPoint entry, con
         case Field::NgramTable:
             value = e.ngram_table_path.string();
             break;
+        case Field::LoopAdapter:
+            value = e.loop_adapter_path.string();
+            break;
+        case Field::LoopPasses:
+            value = std::uint64_t{e.loop_passes};
+            break;
         case Field::ChatTemplate:
             value = e.chat_template_path.string();
             break;

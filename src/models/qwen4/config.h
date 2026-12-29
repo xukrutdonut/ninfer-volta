@@ -115,11 +115,21 @@ struct TextConfig {
     }
 };
 
+struct LoopConfig {
+    std::uint32_t core_begin, core_end, passes;
+    std::vector<std::uint32_t> mixer_layers;
+    std::uint32_t entry_rank, mixer_rank;
+    // LoopEntryScale / LoopDeltaScale are ops enums; stored as bools to keep config free of ops.
+    bool entry_rms_match = true; // false = ReferenceRms
+    bool delta_rms_match = true; // false = Raw
+};
+
 struct Config {
     TextConfig text;
     std::optional<qwen::VisionConfig> vision;
     bool mtp = false;
     std::optional<dflash::Config> draft;
+    std::optional<LoopConfig> loop;
 };
 
 [[nodiscard]] Config parse_config(const artifact::Directory&, const LoadOptions&);

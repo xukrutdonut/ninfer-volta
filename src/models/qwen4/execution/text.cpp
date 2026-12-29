@@ -7,6 +7,8 @@
 #include "core/nvtx.h"
 #include "ninfer/ops/embedding.h"
 #include "ninfer/ops/indexing.h"
+#include "ninfer/ops/loop.h"
+#include <array>
 
 namespace ninfer::models::qwen4::execution {
 
@@ -257,6 +259,91 @@ void project_head(const Tensor& sample, const LinearParameters& head, Tensor& lo
                   MemoryArena& arena, CudaExecutionView cuda) {
     auto scope = arena.scope();
     ops::linear(sample, head.weight, logits, head.policy, arena, cuda);
+}
+
+bool TextRun::loop_active() const {
+    return parameters_.profile->config.loop.has_value();
+}
+
+void TextRun::loop_enter(std::uint32_t pass) {
+    const auto& loop = *parameters_.profile->config.loop;
+    const auto& w    = *parameters_.model.definition().weights().loop;
+    const auto W     = dimension(parameters_.profile->config.text.residual_width());
+    const auto S     = dimension(parameters_.profile->config.text.hc.streams);
+    const auto T     = batch_.tokens * batch_.batch;
+    // Allocate FP32 stack buffers on first pass.
+    if (!roots_.loop_state.data) {
+        roots_.loop_anchor = execution_.workspace.alloc(DType::FP32, {W, T});
+        roots_.loop_state  = execution_.workspace.alloc(DType::FP32, {W, T});
+    }
+    // Convert BF16 residual [h, S, m] → FP32 stack [W, m].
+    auto residual_view = roots_.residual.view({W, T});
+    copy_bytes({roots_.loop_anchor.data, roots_.loop_anchor.bytes(), roots_.loop_anchor.device},
+               {residual_view.data, residual_view.bytes(), residual_view.device}, cuda_);
+    auto scope = execution_.workspace.scope();
+    // Convert WeightIds to Tensors.
+    const auto state_norm_t = parameter_tensor(parameters_.model.weight(w.state_norm));
+    const auto anchor_norm_t = parameter_tensor(parameters_.model.weight(w.anchor_norm));
+    const auto down_t = parameter_tensor(parameters_.model.weight(w.down));
+    const auto up_t = parameter_tensor(parameters_.model.weight(w.up));
+    const auto state_gate_t = ops::LoopGateRow{
+        parameter_tensor(parameters_.model.weight(w.state_gate.base)),
+        parameter_tensor(parameters_.model.weight(w.state_gate.pass)),
+        parameter_tensor(parameters_.model.weight(w.state_gate.remaining))};
+    const auto mix_gate_t = ops::LoopGateRow{
+        parameter_tensor(parameters_.model.weight(w.mix_gate.base)),
+        parameter_tensor(parameters_.model.weight(w.mix_gate.pass)),
+        parameter_tensor(parameters_.model.weight(w.mix_gate.remaining))};
+    ops::loop_stack_entry(roots_.loop_anchor, roots_.loop_state, S,
+                          state_norm_t, anchor_norm_t, down_t, up_t,
+                          state_gate_t, mix_gate_t,
+                          loop.entry_rms_match ? ops::LoopEntryScale::RmsMatch
+                                               : ops::LoopEntryScale::ReferenceRms,
+                          loop.delta_rms_match ? ops::LoopDeltaScale::RmsMatch
+                                               : ops::LoopDeltaScale::Raw,
+                          roots_.loop_state, execution_.workspace, cuda_.stream());
+}
+
+void TextRun::loop_mixer(std::uint32_t layer, std::uint32_t pass) {
+    const auto& loop = *parameters_.profile->config.loop;
+    const auto& w    = *parameters_.model.definition().weights().loop;
+    const auto W     = dimension(parameters_.profile->config.text.residual_width());
+    const auto S     = dimension(parameters_.profile->config.text.hc.streams);
+    const auto T     = batch_.tokens * batch_.batch;
+    // Find the mixer weights for this layer.
+    auto it = std::find(loop.mixer_layers.begin(), loop.mixer_layers.end(), layer);
+    if (it == loop.mixer_layers.end()) return;
+    const auto idx = std::distance(loop.mixer_layers.begin(), it);
+    const auto& m  = w.mixers[idx];
+    // Convert WeightIds to Tensors.
+    const auto norm_tensor = parameter_tensor(parameters_.model.weight(m.norm));
+    const auto down_tensor = parameter_tensor(parameters_.model.weight(m.down));
+    const auto up_tensor   = parameter_tensor(parameters_.model.weight(m.up));
+    const auto kappa_base  = parameter_tensor(parameters_.model.weight(m.kappa.base));
+    const auto kappa_pass  = parameter_tensor(parameters_.model.weight(m.kappa.pass));
+    // Slice gate rows by pass index: [7, W] → [W].
+    auto gate_row = [W, pass](const Tensor& t) -> ops::LoopGateRow {
+        return {t.slice(0, 0, W), t.slice(0, pass, W), t.slice(0, pass, W)};
+    };
+    auto scope = execution_.workspace.scope();
+    ops::LoopMixDown down{norm_tensor, down_tensor};
+    auto u = execution_.workspace.alloc(DType::FP32, {up_tensor.ne[1], T});
+    auto stats = execution_.workspace.alloc(DType::FP32, {S * T});
+    ops::loop_stack_mix_project(roots_.loop_state, S, std::array{down}, u, stats, cuda_.stream());
+    ops::loop_stack_mix_apply(roots_.loop_state, S, u, 0, up_tensor,
+                              gate_row(kappa_base), gate_row(kappa_pass),
+                              loop.delta_rms_match ? ops::LoopDeltaScale::RmsMatch
+                                                   : ops::LoopDeltaScale::Raw,
+                              execution_.workspace, cuda_.stream());
+}
+
+void TextRun::loop_exit(std::uint32_t pass) {
+    const auto W = dimension(parameters_.profile->config.text.residual_width());
+    const auto T = batch_.tokens * batch_.batch;
+    // Convert FP32 stack [W, m] → BF16 residual [h, S, m].
+    auto residual_view = roots_.residual.view({W, T});
+    copy_bytes({residual_view.data, residual_view.bytes(), residual_view.device},
+               {roots_.loop_state.data, roots_.loop_state.bytes(), roots_.loop_state.device}, cuda_);
 }
 
 } // namespace ninfer::models::qwen4::execution

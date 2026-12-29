@@ -8,6 +8,7 @@
 #include "runtime/executor/rank_preparation.h"
 #include "runtime/executor/worker_loop.h"
 
+#include <span>
 #include <thread>
 #include <iostream>
 
@@ -77,7 +78,11 @@ void run_worker(distributed::WorkerBootstrap bootstrap) {
         std::unique_ptr<artifact::Reader> ple_reader;
         {
             StartupPhaseScope phase(observer, StartupPhase::ArtifactInspect);
-            reader = std::make_unique<artifact::Reader>(connection.bootstrap().artifact);
+            const auto& loop_adapter = connection.bootstrap().loop_adapter;
+            reader = std::make_unique<artifact::Reader>(
+                connection.bootstrap().artifact,
+                loop_adapter.empty() ? std::span<const std::filesystem::path>{}
+                                     : std::span<const std::filesystem::path>(&loop_adapter, 1));
             if (!connection.bootstrap().ngram_table.empty())
                 ple_reader = std::make_unique<artifact::Reader>(connection.bootstrap().ngram_table);
             phase.complete();

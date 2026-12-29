@@ -26,6 +26,8 @@ namespace ninfer::models::qwen4::execution::workspace {
 struct Roots {
     Tensor residual, normalized, input, output, attention_injection, ffn_injection;
     Tensor exchange_input, exchange_output;
+    // Loop adapter stack buffers (FP32 [W, m]); empty when no loop adapter.
+    Tensor loop_anchor, loop_state;
 };
 
 template <class Arena>
@@ -42,7 +44,9 @@ Roots roots(Arena& a, const TextConfig& c, std::int32_t m, std::int32_t padded =
             a.alloc(DType::FP32, {streams, m}),
             a.alloc(DType::FP32, {streams, m}),
             input,
-            output};
+            output,
+            Tensor{},
+            Tensor{}};
 }
 
 struct HistoryRoots {

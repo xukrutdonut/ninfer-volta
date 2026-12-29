@@ -153,6 +153,8 @@ std::shared_ptr<const ModelDefinition> read_definition(const artifact::Reader& r
     Bindings b(binder);
     const auto& c     = out->config.text;
     out->weights.text = loading::bind_text(b, c);
+    if (out->config.loop)
+        out->weights.loop = loading::bind_loop(b, out->config);
     if (out->config.mtp)
         out->weights.mtp = loading::bind_mtp(b, c, out->weights.text, options.proposal_head);
     if (out->config.draft)

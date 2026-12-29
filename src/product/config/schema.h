@@ -10,6 +10,8 @@ namespace ninfer::product::config_detail {
 enum class Field {
     ModelPath,
     NgramTable,
+    LoopAdapter,
+    LoopPasses,
     ChatTemplate,
     Vision,
     VisionMemoryBudget,

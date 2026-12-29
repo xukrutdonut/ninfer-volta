@@ -9,6 +9,9 @@
 
 namespace ninfer::ops::detail::qsa {
 
+// Bring FP4 types into scope for the QSA cache.
+using common::__nv_fp4x2_e2m1;
+
 // A one-warp CTA shares tiles only within its own warp.
 template <int Warps>
 __device__ __forceinline__ void sparse_gqa_sync() {

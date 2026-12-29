@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <span>
 #include <stdexcept>
 
 namespace ninfer::runtime {
@@ -120,7 +121,11 @@ ConstructedModel construct_model(EngineOptions& options) {
     }
     const auto start = Clock::now();
     StartupPhaseScope inspect(options.startup_observer, StartupPhase::ArtifactInspect);
-    artifact::Reader reader(options.artifact_path);
+    artifact::Reader reader(
+        options.artifact_path,
+        options.loop_adapter_path.empty()
+            ? std::span<const std::filesystem::path>{}
+            : std::span<const std::filesystem::path>(&options.loop_adapter_path, 1));
     inspect.complete();
     const auto architecture = models::resolve_architecture(reader.directory());
     if (!options.ngram_table_path.empty() && architecture != models::Architecture::Qwen4) {

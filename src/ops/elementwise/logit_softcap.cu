@@ -104,7 +104,8 @@ __launch_bounds__(Block) __global__
 template <class T, class Scale>
 void launch(const Tensor& x, Tensor& out, std::uint64_t n, Softcap<Scale> params,
             cudaStream_t stream) {
-    const auto submit = [&]<int Width> {
+    auto submit = [&](auto Width_c) {
+        constexpr int Width = decltype(Width_c)::value;
         constexpr int block = 128;
         const int grid      = std::min<std::uint64_t>(
             common::div_up(common::div_up(n, std::uint64_t(Width)), std::uint64_t(block)), 32768);
@@ -112,9 +113,9 @@ void launch(const Tensor& x, Tensor& out, std::uint64_t n, Softcap<Scale> params
             static_cast<const T*>(x.data), static_cast<T*>(out.data), n, params);
     };
     if (operand::aligned(x.data, 16) && operand::aligned(out.data, 16))
-        submit.template operator()<16 / sizeof(T)>();
+        submit(std::integral_constant<int, 16 / sizeof(T)>{});
     else
-        submit.template operator()<1>();
+        submit(std::integral_constant<int, 1>{});
 }
 
 template <class T>

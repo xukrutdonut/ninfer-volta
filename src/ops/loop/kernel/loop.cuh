@@ -24,6 +24,14 @@
 
 namespace ninfer::ops {
 
+// Bring common namespace symbols into scope for the loop kernels.
+using common::kWarpSize;
+using common::kFullWarpMask;
+using common::warp_sum;
+using common::warp_max;
+using common::sigmoid;
+using common::softplus;
+
 inline constexpr int kLowRankRows    = 16;
 inline constexpr int kLowRankThreads = 256;
 // Columns one block of the row product covers, and the widest call that takes the row product and

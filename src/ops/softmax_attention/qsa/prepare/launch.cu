@@ -10,6 +10,7 @@
 #include <climits>
 #include <cmath>
 #include <stdexcept>
+#include <type_traits>
 
 namespace ninfer::ops::detail::qsa {
 namespace {
@@ -191,14 +192,24 @@ void dispatch_geometry(const PrepareInput<Ragged>& args, PreparePlan plan, cudaS
     }
 }
 
+template <KvCacheStorage Storage, bool Ragged>
+struct QsaLauncher {
+    const PrepareInput<Ragged>& args;
+    PreparePlan plan;
+    cudaStream_t stream;
+    template <class Geometry>
+    void operator()() const {
+        dispatch_geometry<Storage, Geometry::query_heads, Geometry::kv_heads, Ragged>(
+            args, plan, stream);
+    }
+};
+
 template <KvCacheStorage Storage, bool Queries, bool Ragged>
 void dispatch(const PrepareInput<Ragged>& args, PreparePlan plan, int query_heads,
               cudaStream_t stream) {
     if constexpr (Queries) {
-        dispatch_head_geometry({query_heads, args.kv_heads}, [&]<class Geometry> {
-            dispatch_geometry<Storage, Geometry::query_heads, Geometry::kv_heads, Ragged>(
-                args, plan, stream);
-        });
+        dispatch_head_geometry({query_heads, args.kv_heads},
+                               QsaLauncher<Storage, Ragged>{args, plan, stream});
     } else if (args.kv_heads == 1) {
         dispatch_geometry<Storage, 0, 1, Ragged>(args, plan, stream);
 #if NINFER_TARGET_RTX5090 || NINFER_TARGET_V100

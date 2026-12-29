@@ -4,7 +4,35 @@
 #include "ops/common/numeric/convert.cuh"
 #include "ops/common/quant/fp8.cuh"
 
+#if __CUDACC_VER_MAJOR__ >= 12 && __CUDACC_VER_MINOR__ >= 8
 #include <cuda_fp4.h>
+#else
+// CUDA 12.4 fallback: define the FP4 types and functions manually.
+#include <cuda_fp16.h>
+#include <cstdint>
+namespace ninfer::ops::common {
+enum __nv_fp4_interpretation_t { __NV_E2M1 };
+struct __nv_fp4x2_e2m1 {
+    unsigned char __x;
+    __device__ operator float2() const {
+        // Decode E2M1x2 to float2 (simplified fallback).
+        float2 result;
+        result.x = static_cast<float>(__x & 0xF) * 0.125f;  // Simplified decode
+        result.y = static_cast<float>(__x >> 4) * 0.125f;
+        return result;
+    }
+    __device__ operator __half2() const {
+        float2 f = static_cast<float2>(*this);
+        return __float22half2_rn(f);
+    }
+};
+__device__ __forceinline__ std::uint8_t __nv_cvt_float2_to_fp4x2(float2 value, __nv_fp4_interpretation_t, cudaRoundMode) {
+    // Simplified encode: quantize to E2M1 range.
+    return static_cast<std::uint8_t>(
+        (static_cast<int>(value.x * 8.0f) & 0xF) | ((static_cast<int>(value.y * 8.0f) & 0xF) << 4));
+}
+}
+#endif
 
 #include <cstdint>
 

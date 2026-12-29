@@ -239,6 +239,35 @@ Config parse_config(const artifact::Directory& directory, const LoadOptions& opt
         if (m.contains("rope_theta") && positive(m, "rope_theta") != out.text.qsa.rope_theta)
             throw ArtifactError("MTP RoPE differs from Main");
     }
+    if (directory.components.contains("loop")) {
+        const auto& l = directory.component("loop").config;
+        const auto& core = l.at("core_layers");
+        if (!core.is_array() || core.size() != 2)
+            throw ArtifactError("loop adapter core_layers must be [begin, end]");
+        LoopConfig loop;
+        loop.core_begin = static_cast<std::uint32_t>(artifact::require_u64(core[0], "loop core_begin"));
+        loop.core_end   = static_cast<std::uint32_t>(artifact::require_u64(core[1], "loop core_end"));
+        if (loop.core_begin >= loop.core_end || loop.core_end > out.text.layers.size())
+            throw ArtifactError("loop core range outside the model's layers");
+        const auto& passes = l.at("passes");
+        loop.passes = static_cast<std::uint32_t>(artifact::require_u64(passes, "loop passes"));
+        if (loop.passes < 1) throw ArtifactError("loop passes must be at least 1");
+        const auto& mixers = l.at("mixer_layers");
+        if (mixers.is_array())
+            for (const auto& m : mixers) {
+                const auto layer = static_cast<std::uint32_t>(artifact::require_u64(m, "loop mixer layer"));
+                if (layer < loop.core_begin || layer >= loop.core_end)
+                    throw ArtifactError("loop mixer layer outside the core range");
+                loop.mixer_layers.push_back(layer);
+            }
+        loop.entry_rank = static_cast<std::uint32_t>(artifact::require_u64(l.at("entry_rank"), "loop entry_rank"));
+        loop.mixer_rank = static_cast<std::uint32_t>(artifact::require_u64(l.at("mixer_rank"), "loop mixer_rank"));
+        const auto entry_scale = l.value("entry_scale", std::string("rms_match"));
+        loop.entry_rms_match = entry_scale == "rms_match";
+        const auto delta_scale = l.value("delta_scale", std::string("rms_match"));
+        loop.delta_rms_match = delta_scale == "rms_match";
+        out.loop = loop;
+    }
     return out;
 }
 } // namespace ninfer::models::qwen4

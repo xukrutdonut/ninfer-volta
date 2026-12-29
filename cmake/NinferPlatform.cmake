@@ -45,10 +45,10 @@ function(ninfer_validate_platform)
   # The toolchain file can change CUDA architectures during project() initialization.
   ninfer_validate_cuda_architecture()
   if(NINFER_TARGET STREQUAL "v100" AND
-     (CMAKE_CUDA_COMPILER_VERSION VERSION_LESS 12.8 OR
+     (CMAKE_CUDA_COMPILER_VERSION VERSION_LESS 12.4 OR
       NOT CMAKE_CUDA_COMPILER_VERSION VERSION_LESS 13.0))
     message(FATAL_ERROR
-      "v100 requires CUDA 12.8 or 12.9: Core uses CUDA 12.8 APIs and CUDA 13 removes sm_70")
+      "v100 requires CUDA 12.4 or 12.9: Core uses CUDA 12.8 APIs and CUDA 13 removes sm_70")
   endif()
   if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR
      NOT CMAKE_SYSTEM_PROCESSOR MATCHES "${NINFER_PROCESSOR_PATTERN}")

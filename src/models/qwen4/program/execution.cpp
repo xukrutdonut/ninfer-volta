@@ -408,6 +408,29 @@ bool RankProgramImpl::advance_layers(std::uint32_t end) {
         else
             range.emplace(nvtx::Name::DecodeMtpTarget, nvtx::Category::Mtp);
     }
+    const auto* loop = parameters.profile->config.loop ? &*parameters.profile->config.loop : nullptr;
+    if (loop && f.run->loop_active()) {
+        // Prefix layers run once.
+        while (f.layer < loop->core_begin) {
+            if (!f.run->advance_layer(f.layer)) return false;
+            ++f.layer;
+        }
+        // Core layers run `passes` times.
+        for (std::uint32_t pass = 0; pass < loop->passes; ++pass) {
+            f.run->loop_enter(pass);
+            for (std::uint32_t layer = loop->core_begin; layer < loop->core_end; ++layer) {
+                if (!f.run->advance_layer(layer)) return false;
+                f.run->loop_mixer(layer, pass);
+            }
+            f.run->loop_exit(pass);
+        }
+        // Suffix layers run once.
+        while (f.layer < end) {
+            if (!f.run->advance_layer(f.layer)) return false;
+            ++f.layer;
+        }
+        return true;
+    }
     while (f.layer < end) {
         if (!f.run->advance_layer(f.layer)) return false;
         ++f.layer;

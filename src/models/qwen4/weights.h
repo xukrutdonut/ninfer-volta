@@ -41,6 +41,21 @@ struct BlockWeights {
     std::variant<DenseWeights, MoeWeights> ffn;
 };
 
+struct LoopGateWeights {
+    WeightId base, pass, remaining;
+};
+
+struct LoopMixerWeights {
+    WeightId norm, down, up;
+    LoopGateWeights kappa, gamma;
+};
+
+struct LoopWeights {
+    WeightId state_norm, anchor_norm, down, up;
+    LoopGateWeights state_gate, mix_gate;
+    std::vector<LoopMixerWeights> mixers; // one per config loop.mixer_layers, in order
+};
+
 struct TextWeights {
     WeightId embedding, head;
     HcWeights final_hc;
@@ -59,6 +74,7 @@ struct ModelWeights {
     std::optional<MtpWeights> mtp;
     std::optional<dflash::Weights> draft;
     std::optional<qwen::VisionWeights> vision;
+    std::optional<LoopWeights> loop;
 };
 
 } // namespace ninfer::models::qwen4

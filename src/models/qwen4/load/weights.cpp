@@ -185,4 +185,41 @@ qwen::FrontendResources bind_resources(artifact::Binder& binder, const Config& c
     qwen::parse_resources(out, c.text.vocabulary, media);
     return out;
 }
+
+LoopWeights bind_loop(Bindings& b, const Config& config) {
+    const auto& c   = config.text;
+    const auto& loop = *config.loop;
+    const auto W     = static_cast<std::uint64_t>(c.residual_width());
+    const auto R     = static_cast<std::uint64_t>(loop.entry_rank);
+    const auto MR    = static_cast<std::uint64_t>(loop.mixer_rank);
+    const auto slots = std::uint64_t(7); // gate_slots from the adapter config
+
+    LoopWeights out;
+    out.state_norm = b.parameter("loop/entry/state_norm", {W}, {});
+    out.anchor_norm = b.parameter("loop/entry/anchor_norm", {W}, {});
+    out.down        = b.parameter("loop/entry/down", {R, 2 * W}, {});
+    out.up          = b.parameter("loop/entry/up", {W, R}, {});
+    out.state_gate.base      = b.parameter("loop/entry/state_gate", {W}, {});
+    out.state_gate.pass      = b.parameter("loop/entry/state_gate_pass", {slots, W}, {});
+    out.state_gate.remaining = b.parameter("loop/entry/state_gate_remaining", {slots, W}, {});
+    out.mix_gate.base      = b.parameter("loop/entry/mix_gate", {W}, {});
+    out.mix_gate.pass      = b.parameter("loop/entry/mix_gate_pass", {slots, W}, {});
+    out.mix_gate.remaining = b.parameter("loop/entry/mix_gate_remaining", {slots, W}, {});
+
+    for (const auto layer : loop.mixer_layers) {
+        const auto prefix = "loop/layers/" + std::to_string(layer) + "/mixer/";
+        LoopMixerWeights m;
+        m.norm  = b.parameter(prefix + "norm", {W}, {});
+        m.down  = b.parameter(prefix + "down", {MR, W}, {});
+        m.up    = b.parameter(prefix + "up", {W, MR}, {});
+        m.kappa.base      = b.parameter(prefix + "kappa", {W}, {});
+        m.kappa.pass      = b.parameter(prefix + "kappa_pass", {slots, W}, {});
+        m.kappa.remaining = b.parameter(prefix + "kappa_remaining", {slots, W}, {});
+        m.gamma.base      = b.parameter(prefix + "gamma", {W}, {});
+        m.gamma.pass      = b.parameter(prefix + "gamma_pass", {slots, W}, {});
+        m.gamma.remaining = b.parameter(prefix + "gamma_remaining", {slots, W}, {});
+        out.mixers.push_back(m);
+    }
+    return out;
+}
 } // namespace ninfer::models::qwen4::loading

@@ -24,6 +24,7 @@ struct DeploymentNode {
     std::filesystem::path worker;
     std::filesystem::path artifact;
     std::filesystem::path ngram_table;
+    std::filesystem::path loop_adapter;
     std::map<std::string, std::string, std::less<>> environment;
 };
 

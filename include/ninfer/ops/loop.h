@@ -11,6 +11,9 @@
 
 namespace ninfer::ops {
 
+// The fork's workspace type; the ported loop ops expect this alias.
+using WorkspaceArena = ::ninfer::MemoryArena;
+
 /**
  * Recurrent-depth loop Ops: a loop adapter's low-rank products, its workspace entry and
  * cross-pass mixer (over one residual or a hyper-connection stack), LoopCD-Hidden and
