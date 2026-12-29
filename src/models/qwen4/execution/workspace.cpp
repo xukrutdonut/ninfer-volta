@@ -8,6 +8,7 @@
 #include "ninfer/ops/gated_rmsnorm_linear.h"
 #include "ninfer/ops/linear.h"
 #include "ninfer/ops/linear_split.h"
+#include "ninfer/ops/loop.h"
 #include "ninfer/ops/ple.h"
 #include "ninfer/ops/qsa.h"
 #include "ninfer/ops/sampling.h"
@@ -43,7 +44,8 @@ std::size_t body(const ModelProfile& p, const EngineOptions& options, int first,
         prefill && !mtp ? policy.partition(columns, p.local.rank) : TokenPartition(columns);
     const auto local_minimum =
         partition.split() ? policy.partition(minimum, p.local.rank).count : minimum;
-    (void)workspace::roots(a, p.config.text, columns, partition.padded);
+    (void)workspace::roots(a, p.config.text, columns, partition.padded,
+                           p.config.loop ? &*p.config.loop : nullptr);
     const auto scratch = [&](std::size_t bytes) {
         auto scope = a.scope();
         (void)a.alloc_bytes(bytes);
@@ -161,6 +163,24 @@ std::size_t body(const ModelProfile& p, const EngineOptions& options, int first,
                       partition.count));
     if (!mtp && !prefill && options.purpose == EnginePurpose::Generation)
         scratch(linear(p.text.head, minimum, columns));
+    if (const auto* loop = p.config.loop ? &*p.config.loop : nullptr; loop && loop->looping()) {
+        const auto lo      = partition.split() ? local_minimum : minimum;
+        const auto hi      = partition.split() ? partition.count : columns;
+        const auto streams = dimension(p.config.text.hc.streams);
+        const auto width   = dimension(p.config.text.residual_width());
+        const auto delta   = loop->delta_rms_match ? ops::LoopDeltaScale::RmsMatch
+                                                   : ops::LoopDeltaScale::Raw;
+        scratch(ops::loop_stack_entry_workspace_bytes(streams, static_cast<std::int32_t>(loop->entry_rank),
+                                                      static_cast<std::int32_t>(lo),
+                                                      static_cast<std::int32_t>(hi)));
+        scratch(ops::loop_stack_mix_apply_workspace_bytes(width, static_cast<std::int32_t>(lo),
+                                                          static_cast<std::int32_t>(hi), delta));
+        // The loop entry and the mixers rebuild the next layer's attention input from the
+        // residual they write.
+        scratch(ops::hc_mix_workspace_capacity_bytes(p.text.layers[loop->core_begin].attention_hc,
+                                                     static_cast<std::int32_t>(lo),
+                                                     static_cast<std::int32_t>(hi)));
+    }
     return a.peak_bytes();
 }
 

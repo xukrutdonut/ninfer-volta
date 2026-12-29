@@ -20,7 +20,8 @@ TextRun::TextRun(const Parameters& p, TextExecution execution, BatchView batch, 
                                          : TokenPartition(batch.tokens * batch.batch)),
       scope_(execution.workspace.scope()),
       roots_(workspace::roots(execution.workspace, p.profile->config.text,
-                              batch.tokens * batch.batch, partition_.padded)),
+                              batch.tokens * batch.batch, partition_.padded,
+                              p.profile->config.loop ? &*p.profile->config.loop : nullptr)),
       expert_activity_(execution.experts ? execution.experts->begin(batch.tokens * batch.batch,
                                                                     batch.active_tokens)
                                          : std::nullopt) {
@@ -118,31 +119,30 @@ bool TextRun::advance_layer(std::uint32_t i) {
 }
 
 QsaRun TextRun::local_qsa(std::uint32_t i) {
-    const auto& state = parameters_.profile->config.text.layers[i];
+    const auto slot   = state_slot(i);
     const auto& p     = parameters_.text.layers[i];
     auto& arena       = execution_.workspace;
     ops::QsaRawRecordWriteView records;
     if (std::holds_alternative<VerifyRecords>(update_)) {
         records = {
-            execution_.qsa_raw_records.slice(3, state.state_index, 1).slice(2, 0, batch_.batch),
-            execution_.qsa_coordinate_records.slice(3, state.state_index, 1)
+            execution_.qsa_raw_records.slice(3, slot, 1).slice(2, 0, batch_.batch),
+            execution_.qsa_coordinate_records.slice(3, slot, 1)
                 .slice(2, 0, batch_.batch),
             batch_.record_offsets};
     }
     const auto after = std::holds_alternative<VerifyRecords>(update_)
                            ? std::nullopt
-                           : std::optional{execution_.states.main_tail(state.state_index,
+                           : std::optional{execution_.states.main_tail(slot,
                                                                        batch_.destination_offsets)};
     return QsaRun(roots_.input, parameters_.profile->local.qsa, std::get<QsaParameters>(p.mixer),
-                  batch_, execution_.states.main_tail(state.state_index, batch_.source_offsets),
-                  after, execution_.cache.layer(state.state_index), records, roots_.output, arena,
+                  batch_, execution_.states.main_tail(slot, batch_.source_offsets),
+                  after, execution_.cache.layer(slot), records, roots_.output, arena,
                   cuda_, std::get_if<PackedPrefillState>(&update_));
 }
 
 void TextRun::mixer(std::uint32_t i, const QsaSubmit& submit) {
     const auto& config = parameters_.profile->config.text;
     const auto& p      = parameters_.text.layers[i];
-    const auto& state  = config.layers[i];
     if (needs_attention_mix(i)) mix(p.attention_hc, roots_.attention_injection);
     if (execution_.features.data) {
         const auto slot = parameters_.profile->text.feature_slots[i];
@@ -160,7 +160,7 @@ void TextRun::mixer(std::uint32_t i, const QsaSubmit& submit) {
     }
     if (const auto* g = std::get_if<GdnParameters>(&p.mixer)) {
         gdn(roots_.input, parameters_.profile->local.gdn, *g, batch_, execution_.states.gdn(),
-            state.state_index, update_, config.norm_epsilon, roots_.output, execution_.workspace,
+            state_slot(i), update_, config.norm_epsilon, roots_.output, execution_.workspace,
             cuda_);
     } else {
         local_qsa(i).execute(submit);

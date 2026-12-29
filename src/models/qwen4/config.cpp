@@ -240,7 +240,7 @@ Config parse_config(const artifact::Directory& directory, const LoadOptions& opt
             throw ArtifactError("MTP RoPE differs from Main");
     }
     if (directory.components.contains("loop")) {
-        const auto& l = directory.component("loop").config;
+        const auto& l    = directory.component("loop").config;
         const auto& core = l.at("core_layers");
         if (!core.is_array() || core.size() != 2)
             throw ArtifactError("loop adapter core_layers must be [begin, end]");
@@ -249,23 +249,88 @@ Config parse_config(const artifact::Directory& directory, const LoadOptions& opt
         loop.core_end   = static_cast<std::uint32_t>(artifact::require_u64(core[1], "loop core_end"));
         if (loop.core_begin >= loop.core_end || loop.core_end > out.text.layers.size())
             throw ArtifactError("loop core range outside the model's layers");
-        const auto& passes = l.at("passes");
-        loop.passes = static_cast<std::uint32_t>(artifact::require_u64(passes, "loop passes"));
-        if (loop.passes < 1) throw ArtifactError("loop passes must be at least 1");
         const auto& mixers = l.at("mixer_layers");
-        if (mixers.is_array())
-            for (const auto& m : mixers) {
-                const auto layer = static_cast<std::uint32_t>(artifact::require_u64(m, "loop mixer layer"));
-                if (layer < loop.core_begin || layer >= loop.core_end)
-                    throw ArtifactError("loop mixer layer outside the core range");
-                loop.mixer_layers.push_back(layer);
-            }
+        if (!mixers.is_array()) throw ArtifactError("loop mixer_layers must be an array");
+        for (const auto& m : mixers) {
+            const auto layer = static_cast<std::uint32_t>(artifact::require_u64(m, "loop mixer layer"));
+            if (layer < loop.core_begin || layer >= loop.core_end ||
+                (!loop.mixer_layers.empty() && layer <= loop.mixer_layers.back()))
+                throw ArtifactError("loop mixer layers must be increasing core layers");
+            loop.mixer_layers.push_back(layer);
+        }
         loop.entry_rank = static_cast<std::uint32_t>(artifact::require_u64(l.at("entry_rank"), "loop entry_rank"));
         loop.mixer_rank = static_cast<std::uint32_t>(artifact::require_u64(l.at("mixer_rank"), "loop mixer_rank"));
+        for (const auto rank : {loop.entry_rank, loop.mixer_rank}) {
+            if (rank == 0 || rank > 128 || rank % 4 != 0)
+                throw ArtifactError("loop adapter ranks are multiples of four up to 128");
+        }
+        // This fork runs the adapter's entry and cross-pass mixers only: adapters with LoRA,
+        // router or coda updates (or a layer_tap mixer source) are rejected, not approximated.
+        const auto rank_of = [&](const char* name) -> std::uint64_t {
+            return l.contains(name) ? artifact::require_u64(l.at(name), name, false) : 0;
+        };
+        if (rank_of("lora_rank") != 0 || rank_of("coda_lora_rank") != 0 || rank_of("router_rank") != 0 ||
+            rank_of("coda_router_rank") != 0)
+            throw ArtifactError("this build runs loop adapters without LoRA, router or coda updates");
+        const auto source = l.value("mixer_source", std::string("core_exit"));
+        if (source != "core_exit")
+            throw ArtifactError("this build runs loop mixers that read the core exit");
         const auto entry_scale = l.value("entry_scale", std::string("rms_match"));
+        if (entry_scale != "rms_match" && entry_scale != "reference_rms")
+            throw ArtifactError("loop entry_scale is reference_rms or rms_match");
         loop.entry_rms_match = entry_scale == "rms_match";
         const auto delta_scale = l.value("delta_scale", std::string("rms_match"));
+        if (delta_scale != "rms_match" && delta_scale != "raw")
+            throw ArtifactError("loop delta_scale is raw or rms_match");
         loop.delta_rms_match = delta_scale == "rms_match";
+        loop.gate_slots = static_cast<std::uint32_t>(
+            artifact::require_u64(l.at("gate_slots"), "loop gate_slots"));
+        loop.trained_passes = static_cast<std::uint32_t>(
+            artifact::require_u64(l.at("trained_passes"), "loop trained_passes"));
+        loop.max_passes = static_cast<std::uint32_t>(
+            artifact::require_u64(l.at("max_passes"), "loop max_passes"));
+        if (loop.trained_passes < 2 || loop.trained_passes > loop.max_passes ||
+            loop.gate_slots + 1 != loop.max_passes)
+            throw ArtifactError("loop pass counts are inconsistent");
+        loop.passes = options.loop_passes != 0
+                          ? options.loop_passes
+                          : static_cast<std::uint32_t>(
+                                artifact::require_u64(l.at("passes"), "loop passes"));
+        if (loop.passes < 1 || loop.passes > loop.max_passes)
+            throw ArtifactError("loop passes must be between 1 and the adapter's max_passes");
+        if (l.contains("loop_cd")) {
+            const auto& cd = l.at("loop_cd");
+            if (!cd.contains("omega") || !cd.at("omega").is_number() || !cd.contains("reference") ||
+                !cd.contains("rms_match") || !cd.at("rms_match").is_boolean() || !cd.contains("scope"))
+                throw ArtifactError("loop_cd must hold omega, reference, rms_match and scope");
+            const auto reference = cd.at("reference").get<std::string>();
+            if (reference != "previous" && reference != "first")
+                throw ArtifactError("LoopCD reference is previous or first");
+            const auto scope = cd.at("scope").get<std::string>();
+            if (scope != "stack" && scope != "stream")
+                throw ArtifactError("LoopCD scope is stack or stream");
+            loop.cd_reference_first = reference == "first";
+            loop.cd_rms_match       = cd.at("rms_match").get<bool>();
+            loop.cd_per_stream      = scope == "stream";
+            loop.cd_omega = loop.passes >= 3 ? cd.at("omega").get<float>() : 0.0F;
+            if (!std::isfinite(loop.cd_omega)) throw ArtifactError("LoopCD omega must be finite");
+            if (loop.cd_omega != 0.0F)
+                throw ArtifactError("this build does not implement LoopCD-Hidden (omega must be 0)");
+        }
+        // Every pass of the core layers holds its own Gated DeltaNet and attention state: pass 0
+        // uses the layers' own states, later passes the states appended to the pools.
+        loop.visit_ordinal.assign(out.text.layers.size(), 0);
+        for (std::uint32_t layer = loop.core_begin; layer < loop.core_end; ++layer) {
+            const auto kind = out.text.layers[layer].mixer;
+            if (kind == MixerKind::Gdn)
+                loop.visit_ordinal[layer] = loop.core_gdn++;
+            else
+                loop.visit_ordinal[layer] = loop.core_qsa++;
+        }
+        loop.gdn_visit_base = out.text.gdn_layers;
+        loop.qsa_visit_base = out.text.qsa_layers;
+        out.text.gdn_layers += (loop.passes - 1) * loop.core_gdn;
+        out.text.qsa_layers += (loop.passes - 1) * loop.core_qsa;
         out.loop = loop;
     }
     return out;

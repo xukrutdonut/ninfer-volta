@@ -253,7 +253,7 @@ void parse_objects(Directory& out, const Json& objects) {
 }
 
 void parse_components(Directory& out, const Json& values, DirectoryRole role) {
-    if (!values.is_object() || !values.contains("text")) {
+    if (!values.is_object() || (role == DirectoryRole::Artifact && !values.contains("text"))) {
         throw ArtifactError("components must contain text");
     }
     for (const auto& [name, value] : values.items()) {

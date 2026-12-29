@@ -11,6 +11,8 @@ struct LoadOptions {
     bool vision                    = false;
     SpeculativeBackend speculative = SpeculativeBackend::None;
     ProposalHead proposal_head     = ProposalHead::Full;
+    // A loop adapter's passes over the core (0: the adapter's own passes).
+    std::uint32_t loop_passes      = 0;
 
     bool operator==(const LoadOptions&) const = default;
 
@@ -58,7 +60,8 @@ struct LoadOptions {
     return {.purpose       = options.purpose,
             .vision        = options.enable_vision,
             .speculative   = options.speculative.backend,
-            .proposal_head = options.speculative.proposal_head};
+            .proposal_head = options.speculative.proposal_head,
+            .loop_passes   = options.loop_passes};
 }
 
 } // namespace ninfer::models

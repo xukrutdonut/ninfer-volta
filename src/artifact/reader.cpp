@@ -21,6 +21,7 @@ struct EntryFile {
     Directory directory;
     ArtifactId id{};
     std::uint64_t payload_start = 0;
+    std::array<std::byte, kHeaderBytes> header{};
 };
 
 EntryFile open_entry(const std::filesystem::path& path, DirectoryRole role) {
@@ -43,6 +44,7 @@ EntryFile open_entry(const std::filesystem::path& path, DirectoryRole role) {
         json_bytes > std::numeric_limits<std::size_t>::max()) {
         throw ArtifactError(path.string() + ": invalid directory length");
     }
+    out.header = header;
     std::copy_n(header.begin() + 16, out.id.size(), out.id.begin());
     std::string text(static_cast<std::size_t>(json_bytes), '\0');
     out.file->read_exact(kHeaderBytes, std::as_writable_bytes(std::span(text.data(), text.size())));
@@ -155,6 +157,12 @@ struct Reader::Impl {
     std::uint64_t file_bytes                 = 0;
     mutable std::uint64_t payload_read_bytes = 0;
     std::array<std::byte, kHeaderBytes> entry_header{};
+    // Expected 32-byte header per physical file: entry at 0, then each overlay's own entry header.
+    // Files past these (continuations) use a Part header checked against `id`.
+    std::vector<std::array<std::byte, kHeaderBytes>> file_headers;
+    // Payload start (header length, aligned) per physical file: the entry's own, then one per
+    // overlay, then kPayloadAlignment for the rest (continuations).
+    std::vector<std::uint64_t> file_prefixes;
     mutable std::vector<std::unique_ptr<io::ReadOnlyFile>> files;
     mutable std::vector<std::optional<WeightGeometry>> geometries;
 
@@ -174,12 +182,16 @@ struct Reader::Impl {
         std::size_t ordinal = 0;
         files.resize(1);
         files[0] = std::move(base.file);
+        file_headers.push_back(entry_header);
+        file_prefixes.push_back(entry_payload_start);
         for (const auto& overlay_path : overlays) {
             EntryFile overlay = open_entry(overlay_path, DirectoryRole::Overlay);
             overlay_ids.push_back(overlay.id);
             merge_overlay(directory, std::move(overlay.directory), overlay_path, ordinal++);
             // The overlay's own file is opened lazily through open_file, like a continuation.
             files.push_back(std::move(overlay.file));
+            file_headers.push_back(overlay.header);
+            file_prefixes.push_back(overlay.payload_start);
         }
         id = combined_id(id, overlay_ids);
         // Continuation files of the base entry each add a header; overlay files bring their own
@@ -204,7 +216,8 @@ struct Reader::Impl {
         if (index >= files.size()) { throw ArtifactError("invalid continuation index"); }
         const auto& record = directory.files[index];
         io::ReadOnlyFile input(index ? entry.parent_path() / *record.path : entry, mode);
-        const auto prefix = index ? kPayloadAlignment : entry_payload_start;
+        const auto prefix = index < file_prefixes.size() ? file_prefixes[index]
+                                                         : std::uint64_t{kPayloadAlignment};
         if (input.bytes() != checked_add(prefix, record.payload_bytes, "file length"))
             throw ArtifactError("file length differs from directory");
         std::array<std::byte, kHeaderBytes> header{};
@@ -220,15 +233,17 @@ struct Reader::Impl {
             std::copy_n(static_cast<const std::byte*>(buffer.data()), header.size(),
                         header.begin());
         }
-        if (index) {
-            if (!std::equal(kPartMagic.begin(), kPartMagic.end(), header.begin()) ||
-                read_u64_le(header.data() + 8) != index ||
-                !std::equal(id.begin(), id.end(), header.begin() + 16)) {
-                throw ArtifactError(*record.path +
-                                    ": continuation header does not belong to this entry");
+        if (index < file_headers.size()) {
+            if (header != file_headers[index]) {
+                throw ArtifactError(
+                    (index ? *record.path : std::string(entry.filename())) +
+                    ": entry header differs from loaded directory");
             }
-        } else if (header != entry_header) {
-            throw ArtifactError("entry header differs from loaded directory");
+        } else if (!std::equal(kPartMagic.begin(), kPartMagic.end(), header.begin()) ||
+                   read_u64_le(header.data() + 8) != index ||
+                   !std::equal(id.begin(), id.end(), header.begin() + 16)) {
+            throw ArtifactError(*record.path +
+                                ": continuation header does not belong to this entry");
         }
         return input;
     }
@@ -302,7 +317,9 @@ std::vector<ReadSegment> Reader::segments(std::uint64_t offset, std::uint64_t by
         const auto& file = data.files[index];
         const auto local = offset + copied - file.logical_begin;
         const auto count = std::min(bytes - copied, file.payload_bytes - local);
-        const auto start = index == 0 ? impl_->entry_payload_start : kPayloadAlignment;
+        const auto start = index < impl_->file_prefixes.size()
+                               ? impl_->file_prefixes[index]
+                               : std::uint64_t{kPayloadAlignment};
         result.push_back({index, checked_add(start, local, "file offset"), copied, count});
         copied += count;
         ++index;

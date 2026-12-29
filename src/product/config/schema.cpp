@@ -361,6 +361,7 @@ FieldValue parse_field_value(Field field, const RawValue& value, bool command_li
     case Field::DraftTokens:
     case Field::LookupNgram:
     case Field::LookupDraftTokens:
+    case Field::LoopPasses:
         return integer(value, command_line, 0, kU32Max);
     case Field::MaxConcurrency:
         return integer(value, command_line, 1, kU32Max);

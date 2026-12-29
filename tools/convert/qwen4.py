@@ -315,6 +315,40 @@ class Builder:
                 f"extra {sorted(consumed - set(store.weight_map))}"
             )
 
+    def loop(self, store, config):
+        consumed = set()
+        for name, source, shape, transpose in loop_parameters(config):
+            def factory(selected, format=None, name=name, source=source, shape=shape,
+                        transpose=transpose):
+                if format not in (None, "fp32"):
+                    raise ValueError(f"{name}: loop source representation is fp32")
+                info = selected.describe(source)
+                if info.dtype != "F32":
+                    raise ValueError(f"{source}: expected F32, got {info.dtype}")
+                ref = tensor_source(selected, source, info.shape)
+                if transpose is not None:
+                    ref = transpose_source(ref, transpose, shape)
+                elif ref.shape != shape:
+                    raise ValueError(f"{source}: expected shape {shape}, got {ref.shape}")
+                return ref
+
+            consumed.add(source)
+            self.model.add(
+                Parameter(
+                    name,
+                    shape,
+                    factory(store),
+                    source_factory=factory,
+                    direct_format="fp32",
+                    residency="loop",
+                )
+            )
+        if consumed != set(store.weight_map):
+            raise ValueError(
+                f"loop source coverage differs: missing {sorted(set(store.weight_map) - consumed)}, "
+                f"extra {sorted(consumed - set(store.weight_map))}"
+            )
+
     def hc(self, p, s, inject=True):
         h, c, r = (self.cfg[x] for x in ("hidden_size", "hc_count", "hc_lowrank"))
         self.add(p + "norm", s + "hc_norm.weight", (c * h,))
@@ -623,15 +657,83 @@ class Builder:
             self.add(p + role + "_bias", s + "linear_" + role + ".bias", (n,))
 
 
+def loop_component_config(lc):
+    """The release's loop_config in the artifact's loop component schema."""
+    passes = int(lc["num_passes"])
+    max_passes = int(lc["max_passes"])
+    config = {
+        "core_layers": [int(lc["core_start"]), int(lc["core_end"])],
+        "mixer_layers": [int(x) for x in lc["mixer_layers"]],
+        "entry_rank": int(lc["entry_rank"]),
+        "mixer_rank": int(lc["mixer_rank"]),
+        "gate_slots": max_passes - 1,
+        "trained_passes": int(lc["max_trained_passes"]),
+        "max_passes": max_passes,
+        "passes": passes,
+        "entry_scale": lc.get("s_hat_mode", "rms_match"),
+        "delta_scale": "rms_match" if lc.get("delta_rms_match", True) else "raw",
+        "mixer_source": lc.get("mixer_source", "core_exit"),
+        "loop_cd": {
+            "omega": float(lc.get("loop_cd_omega", 0.0)),
+            "reference": lc.get("loop_cd_ref", "first"),
+            "rms_match": bool(lc.get("loop_cd_rms_match", True)),
+            "scope": "stream" if lc.get("loop_cd_rms_mode") == "per_stream" else "stack",
+        },
+    }
+    if passes > max_passes:
+        raise ValueError(f"loop adapter trained for {max_passes} passes, not {passes}")
+    return config
+
+
+# The adapter's tensors under the names bind_loop reads, with the orientation the ops expect:
+# entry down [2W, R] and up [R, W], mixer down [W, MR] and up [MR, W], norms and gates flat over
+# the whole stack.
+def loop_parameters(cfg):
+    h = int(cfg["hidden_size"])
+    c = int(cfg["hc_count"])
+    width = c * h
+    entry_rank = int(cfg["entry_rank"])
+    mixer_rank = int(cfg["mixer_rank"])
+    slots = int(cfg["max_passes"]) - 1
+    out = [
+        ("loop/entry/state_norm", "workspace_entry.norm_s.weight", (width,), None),
+        ("loop/entry/anchor_norm", "workspace_entry.norm_a.weight", (width,), None),
+        ("loop/entry/down", "workspace_entry.entry_a", (2 * width, entry_rank), (1, 0)),
+        ("loop/entry/up", "workspace_entry.entry_b", (entry_rank, width), (1, 0)),
+        ("loop/entry/state_gate", "workspace_entry.g_state_base", (width,), None),
+        ("loop/entry/state_gate_pass", "workspace_entry.g_state_pass", (slots, width), None),
+        ("loop/entry/state_gate_remaining", "workspace_entry.g_state_rem", (slots, width), None),
+        ("loop/entry/mix_gate", "workspace_entry.g_mix_base", (width,), None),
+        ("loop/entry/mix_gate_pass", "workspace_entry.g_mix_pass", (slots, width), None),
+        ("loop/entry/mix_gate_remaining", "workspace_entry.g_mix_rem", (slots, width), None),
+    ]
+    for layer in cfg["mixer_layers"]:
+        p = f"cross_pass_mixers.{layer}."
+        out += [
+            (f"loop/layers/{layer}/mixer/norm", p + "norm.weight", (width,), None),
+            (f"loop/layers/{layer}/mixer/down", p + "mix_a", (width, mixer_rank), (1, 0)),
+            (f"loop/layers/{layer}/mixer/up", p + "mix_b", (mixer_rank, width), (1, 0)),
+            (f"loop/layers/{layer}/mixer/kappa", p + "delta_kappa", (width,), None),
+            (f"loop/layers/{layer}/mixer/kappa_pass", p + "dkappa_pass", (slots, width), None),
+            (f"loop/layers/{layer}/mixer/kappa_remaining", p + "dkappa_rem", (slots, width), None),
+            (f"loop/layers/{layer}/mixer/gamma", p + "gamma", (width,), None),
+            (f"loop/layers/{layer}/mixer/gamma_pass", p + "gamma_pass", (slots, width), None),
+            (f"loop/layers/{layer}/mixer/gamma_remaining", p + "gamma_rem", (slots, width), None),
+        ]
+    return out
+
+
 def build_model(
     base, *, components=("text",), companions=None, resource_overrides=None
 ):
     selected = set(components)
-    if "text" not in selected or selected - {"text", "vision", "mtp", "dflash2"}:
-        raise ValueError("Qwen4 supports text, vision, mtp and dflash2 components")
+    if "text" not in selected or selected - {"text", "vision", "mtp", "dflash2", "loop"}:
+        raise ValueError("Qwen4 supports text, vision, mtp, dflash2 and loop components")
     companions = companions or {}
     if "dflash2" in selected and "dflash2" not in companions:
         raise ValueError("selected dflash2 component requires --source dflash2=PATH")
+    if "loop" in selected and "loop" not in companions:
+        raise ValueError("selected loop component requires --source loop=PATH")
     cfg = text_config(base.config)
     variant = cfg["architectures"][0].removesuffix("ForCausalLM")
     model_type = _VARIANTS[variant]
@@ -694,6 +796,18 @@ def build_model(
             ),
             "target": "text",
         }
+    if "loop" in selected:
+        loop_source = companions["loop"]
+        loop_path = loop_source.root
+        loop_config = loop_path / "ckpt_best.json"
+        if not loop_config.exists():
+            loop_config = loop_path / "ckpt_200.json"
+        if not loop_config.exists():
+            raise ValueError(f"loop adapter metadata not found in {loop_path}")
+        import json
+        with open(loop_config) as f:
+            loop_cfg = json.load(f)["loop_config"]
+        records["loop"] = {"config": loop_component_config(loop_cfg), "target": "text"}
     template = "qwen4.jinja" if variant != "Qwen4Exp" else "qwen3_8_flash_next.jinja"
     refs, res, count, special = load_qwen_resources(
         base.root,
@@ -794,6 +908,8 @@ def build_model(
         if draft["dflash_config"]["selector_top_k"] > count:
             raise ValueError("DFlash2 selector_top_k exceeds public token domain")
         b.draft(companions["dflash2"], draft)
+    if "loop" in selected:
+        b.loop(companions["loop"], records["loop"]["config"])
     if "vision" in selected:
         b.vision(records["vision"]["config"])
     expected = {

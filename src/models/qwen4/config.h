@@ -4,6 +4,7 @@
 #include "models/load_options.h"
 #include "models/common/dflash/config.h"
 
+#include <algorithm>
 #include <array>
 #include <limits>
 #include <stdexcept>
@@ -122,6 +123,36 @@ struct LoopConfig {
     // LoopEntryScale / LoopDeltaScale are ops enums; stored as bools to keep config free of ops.
     bool entry_rms_match = true; // false = ReferenceRms
     bool delta_rms_match = true; // false = Raw
+    // Rows of the per-pass gate tables, and the pass counts the adapter trained with and allows.
+    std::uint32_t gate_slots = 0, trained_passes = 0, max_passes = 0;
+    // LoopCD-Hidden: weight (0: off), reference, RMS match and scope (stack or each stream).
+    float cd_omega             = 0.0F;
+    bool cd_reference_first    = true;
+    bool cd_rms_match          = true;
+    bool cd_per_stream         = true;
+    // Per-visit state pools: the core layers carry one state per kind in pass 0 and one extra
+    // state per kind and pass for every later pass of the looped run.
+    std::uint32_t core_gdn = 0, core_qsa = 0;
+    std::uint32_t gdn_visit_base = 0, qsa_visit_base = 0;
+    // Per model layer: ordinal of its state within its kind in the core (no visit: 0).
+    std::vector<std::uint32_t> visit_ordinal;
+
+    [[nodiscard]] bool looping() const noexcept { return passes > 1; }
+    [[nodiscard]] bool core(std::uint32_t layer) const noexcept {
+        return layer >= core_begin && layer < core_end;
+    }
+    // The row of the pass and remaining-pass gate tables pass p (1..passes-1) reads.
+    [[nodiscard]] std::uint32_t pass_slot(std::uint32_t pass) const noexcept {
+        return slot(pass - 1);
+    }
+    [[nodiscard]] std::uint32_t remaining_slot(std::uint32_t pass) const noexcept {
+        return slot(passes - 1 - pass);
+    }
+
+private:
+    [[nodiscard]] std::uint32_t slot(std::uint32_t index) const noexcept {
+        return std::min(index, std::min(gate_slots - 1, trained_passes - 2));
+    }
 };
 
 struct Config {

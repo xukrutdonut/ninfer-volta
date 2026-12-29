@@ -194,7 +194,7 @@ def main(argv=None):
         base = stack.enter_context(SafetensorsSource(args.model))
         sources = SourceInputs(base, paths, stack)
         companions = {
-            key: sources[key] for key in ("dflash", "dflash2") if key in components
+            key: sources[key] for key in ("dflash", "dflash2", "loop") if key in components
         }
         if "dspark" in components:
             if "dspark" in paths:

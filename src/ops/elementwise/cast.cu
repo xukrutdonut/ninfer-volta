@@ -41,6 +41,15 @@ __global__ void cast_fp32_to_bf16_scalar_kernel(const float* source, __nv_bfloat
     }
 }
 
+__global__ void cast_bf16_to_fp32_scalar_kernel(const __nv_bfloat16* source, float* destination,
+                                                std::int64_t count) {
+    const std::int64_t start  = static_cast<std::int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    const std::int64_t stride = static_cast<std::int64_t>(gridDim.x) * blockDim.x;
+    for (std::int64_t i = start; i < count; i += stride) {
+        destination[i] = __bfloat162float(source[i]);
+    }
+}
+
 constexpr int kBlock   = 256;
 constexpr int kGridCap = 4096;
 
@@ -105,6 +114,33 @@ void cast_fp32_to_bf16(const Tensor& source, Tensor& destination, CudaExecutionV
         throw std::invalid_argument("cast_fp32_to_bf16: source and destination must not alias");
     }
     select_cast(source, destination)(source, destination, stream);
+    CUDA_CHECK(cudaGetLastError());
+}
+
+void cast_bf16_to_fp32(const Tensor& source, Tensor& destination, CudaExecutionView execution) {
+    if (source.device != execution.device() || destination.device != execution.device()) {
+        throw std::invalid_argument(
+            "cast_bf16_to_fp32: operands must belong to the execution device");
+    }
+    const auto stream = execution.stream();
+    if (source.dtype != DType::BF16 || destination.dtype != DType::FP32) {
+        throw std::invalid_argument("cast_bf16_to_fp32: source must be BF16 and destination FP32");
+    }
+    for (int dim = 0; dim < 4; ++dim) {
+        if (source.ne[dim] != destination.ne[dim]) {
+            throw std::invalid_argument("cast_bf16_to_fp32: shapes must match");
+        }
+    }
+    if (!source.is_contiguous() || !destination.is_contiguous() || source.data == nullptr ||
+        destination.data == nullptr) {
+        throw std::invalid_argument("cast_bf16_to_fp32: tensors must be contiguous and non-null");
+    }
+    if (source.data == destination.data) {
+        throw std::invalid_argument("cast_bf16_to_fp32: source and destination must not alias");
+    }
+    const auto count = source.numel();
+    cast_bf16_to_fp32_scalar_kernel<<<cast_grid(count), kBlock, 0, stream>>>(
+        static_cast<const __nv_bfloat16*>(source.data), static_cast<float*>(destination.data), count);
     CUDA_CHECK(cudaGetLastError());
 }
 

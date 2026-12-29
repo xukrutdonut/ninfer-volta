@@ -26,17 +26,25 @@ namespace ninfer::models::qwen4::execution::workspace {
 struct Roots {
     Tensor residual, normalized, input, output, attention_injection, ffn_injection;
     Tensor exchange_input, exchange_output;
-    // Loop adapter stack buffers (FP32 [W, m]); empty when no loop adapter.
-    Tensor loop_anchor, loop_state;
+    // Loop adapter stack planes (FP32 [W, m], W = streams * hidden); empty when no loop adapter.
+    // anchor: the stack entering the core on pass 0; previous: the stack leaving the core of the
+    // last pass; state: the entry's output and the mixers' working stack.
+    Tensor loop_anchor, loop_previous, loop_state;
+    // The pass's mixer projections (FP32 [sum of ranks, m]) and their per-stream normalizers
+    // (FP32 [streams, m]) for loop_stack_mix_project.
+    Tensor loop_u, loop_stats;
 };
 
 template <class Arena>
-Roots roots(Arena& a, const TextConfig& c, std::int32_t m, std::int32_t padded = 0) {
+Roots roots(Arena& a, const TextConfig& c, std::int32_t m, std::int32_t padded = 0,
+            const LoopConfig* loop = nullptr) {
     const auto h = dimension(c.hidden), streams = dimension(c.hc.streams);
     auto residual   = a.alloc(DType::BF16, {h, streams, m});
     auto normalized = a.alloc(DType::BF16, {h, streams, m});
     auto input      = a.alloc(DType::BF16, {h, padded ? padded : m});
     auto output     = a.alloc(DType::BF16, {h, padded ? padded : m});
+    const auto looping = loop && loop->looping();
+    const auto width   = dimension(c.residual_width());
     return {residual,
             normalized,
             input.slice(1, 0, m),
@@ -45,8 +53,13 @@ Roots roots(Arena& a, const TextConfig& c, std::int32_t m, std::int32_t padded =
             a.alloc(DType::FP32, {streams, m}),
             input,
             output,
-            Tensor{},
-            Tensor{}};
+            looping ? a.alloc(DType::FP32, {width, m}) : Tensor{},
+            looping ? a.alloc(DType::FP32, {width, m}) : Tensor{},
+            looping ? a.alloc(DType::FP32, {width, m}) : Tensor{},
+            looping ? a.alloc(DType::FP32,
+                              {dimension(loop->mixer_layers.size() * loop->mixer_rank), m})
+                    : Tensor{},
+            looping ? a.alloc(DType::FP32, {streams, m}) : Tensor{}};
 }
 
 struct HistoryRoots {

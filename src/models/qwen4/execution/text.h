@@ -54,6 +54,12 @@ public:
 
 private:
     [[nodiscard]] bool needs_attention_mix(std::uint32_t layer) const;
+    // The state slot a visit of `layer` on the current pass reads (pass 0: the layer's own
+    // state; pass >= 1: the visit's state in the loop's per-kind pool).
+    [[nodiscard]] std::uint32_t state_slot(std::uint32_t layer) const;
+    // Recompute the attention input and its injection of `layer` from roots_.residual (the loop
+    // adapter has just written the residual the layer reads).
+    void refresh_attention_input(std::uint32_t layer);
     void mix(const HcParameters&, Tensor& injection);
     void combine_mix(const Tensor& output, const Tensor& previous_injection,
                      const HcParameters& next, Tensor& next_injection);
@@ -69,6 +75,7 @@ private:
     std::optional<moe::Schedule::Activity> expert_activity_;
     bool waiting_moe_ = false;
     bool partitioned_ = false;
+    std::uint32_t loop_pass_ = 0;
 };
 
 void project_head(const Tensor& sample, const LinearParameters&, Tensor& logits, MemoryArena&,
