@@ -1,0 +1,124 @@
+{
+  "tag": "loop-t1-native-20261230",
+  "time": "2026-12-30T14:58:38+0100",
+  "tests": {
+    "decode_512": [
+      {
+        "wall_s": 3.497,
+        "completion_tokens": 418,
+        "prompt_tokens": 50,
+        "wall_decode_tps": 119.52,
+        "predicted_per_second": 121.79,
+        "predicted_n": 418,
+        "draft_n": null,
+        "draft_n_accepted": null,
+        "accept_rate": null,
+        "prompt_per_second": 874.23,
+        "prompt_ms": 57.2,
+        "prompt_n": 50,
+        "cache_n": 0,
+        "text_head": "Un motor de inferencia de modelos de lenguaje es el sistema de software responsa"
+      },
+      {
+        "wall_s": 3.557,
+        "completion_tokens": 427,
+        "prompt_tokens": 50,
+        "wall_decode_tps": 120.04,
+        "predicted_per_second": 121.68,
+        "predicted_n": 427,
+        "draft_n": null,
+        "draft_n_accepted": null,
+        "accept_rate": null,
+        "prompt_per_second": 906.36,
+        "prompt_ms": 55.2,
+        "prompt_n": 50,
+        "cache_n": 0,
+        "text_head": "Un motor de inferencia de modelos de lenguaje es el sistema de software y hardwa"
+      },
+      {
+        "wall_s": 2.884,
+        "completion_tokens": 346,
+        "prompt_tokens": 50,
+        "wall_decode_tps": 119.98,
+        "predicted_per_second": 122.06,
+        "predicted_n": 346,
+        "draft_n": null,
+        "draft_n_accepted": null,
+        "accept_rate": null,
+        "prompt_per_second": 905.54,
+        "prompt_ms": 55.2,
+        "prompt_n": 50,
+        "cache_n": 0,
+        "text_head": "Un motor de inferencia de modelos de lenguaje es el sistema de software y hardwa"
+      }
+    ],
+    "decode_ctx_256": [
+      {
+        "wall_s": 3.876,
+        "completion_tokens": 256,
+        "prompt_tokens": 8636,
+        "wall_decode_tps": 66.04,
+        "predicted_per_second": 108.96,
+        "predicted_n": 256,
+        "draft_n": null,
+        "draft_n_accepted": null,
+        "accept_rate": null,
+        "prompt_per_second": 5641.23,
+        "prompt_ms": 1530.9,
+        "prompt_n": 8636,
+        "cache_n": 0,
+        "text_head": "La epilepsia infantil es un trastorno neurológico que afecta a los niños y se ca"
+      },
+      {
+        "wall_s": 3.852,
+        "completion_tokens": 256,
+        "prompt_tokens": 8636,
+        "wall_decode_tps": 66.45,
+        "predicted_per_second": 108.91,
+        "predicted_n": 256,
+        "draft_n": null,
+        "draft_n_accepted": null,
+        "accept_rate": null,
+        "prompt_per_second": 5727.56,
+        "prompt_ms": 1507.8,
+        "prompt_n": 8636,
+        "cache_n": 0,
+        "text_head": "La epilepsia infantil es un trastorno neurológico que afecta a millones de niños"
+      }
+    ],
+    "prefill_8k": [
+      {
+        "wall_s": 6.36,
+        "completion_tokens": 3,
+        "prompt_tokens": 35134,
+        "wall_decode_tps": 0.47,
+        "predicted_per_second": 92.54,
+        "predicted_n": 3,
+        "draft_n": null,
+        "draft_n_accepted": null,
+        "accept_rate": null,
+        "prompt_per_second": 5549.12,
+        "prompt_ms": 6331.4,
+        "prompt_n": 35134,
+        "cache_n": 0,
+        "text_head": "OK."
+      },
+      {
+        "wall_s": 0.048,
+        "completion_tokens": 3,
+        "prompt_tokens": 35134,
+        "wall_decode_tps": 62.1,
+        "predicted_per_second": 92.88,
+        "predicted_n": 3,
+        "draft_n": null,
+        "draft_n_accepted": null,
+        "accept_rate": null,
+        "prompt_per_second": 370.03,
+        "prompt_ms": 18.9,
+        "prompt_n": 7,
+        "cache_n": 35127,
+        "text_head": "OK."
+      }
+    ]
+  }
+}

@@ -1,0 +1,124 @@
+{
+  "tag": "loop-t3-native-20261230",
+  "time": "2026-12-30T14:55:39+0100",
+  "tests": {
+    "decode_512": [
+      {
+        "wall_s": 4.418,
+        "completion_tokens": 512,
+        "prompt_tokens": 50,
+        "wall_decode_tps": 115.89,
+        "predicted_per_second": 121.43,
+        "predicted_n": 512,
+        "draft_n": null,
+        "draft_n_accepted": null,
+        "accept_rate": null,
+        "prompt_per_second": 239.82,
+        "prompt_ms": 208.5,
+        "prompt_n": 50,
+        "cache_n": 0,
+        "text_head": "A self-contained reasoning trace:\n\nThe user asked to explain the code in `main.p"
+      },
+      {
+        "wall_s": 3.767,
+        "completion_tokens": 433,
+        "prompt_tokens": 50,
+        "wall_decode_tps": 114.94,
+        "predicted_per_second": 121.47,
+        "predicted_n": 433,
+        "draft_n": null,
+        "draft_n_accepted": null,
+        "accept_rate": null,
+        "prompt_per_second": 239.85,
+        "prompt_ms": 208.5,
+        "prompt_n": 50,
+        "cache_n": 0,
+        "text_head": " \t1. What is the role of the character in the story?\n- How does their behavior c"
+      },
+      {
+        "wall_s": 4.438,
+        "completion_tokens": 512,
+        "prompt_tokens": 50,
+        "wall_decode_tps": 115.36,
+        "predicted_per_second": 120.85,
+        "predicted_n": 512,
+        "draft_n": null,
+        "draft_n_accepted": null,
+        "accept_rate": null,
+        "prompt_per_second": 239.67,
+        "prompt_ms": 208.6,
+        "prompt_n": 50,
+        "cache_n": 0,
+        "text_head": "N/A\n[Note: The original text contains a long, complex sentence about the history"
+      }
+    ],
+    "decode_ctx_256": [
+      {
+        "wall_s": 8.134,
+        "completion_tokens": 256,
+        "prompt_tokens": 8636,
+        "wall_decode_tps": 31.47,
+        "predicted_per_second": 106.51,
+        "predicted_n": 256,
+        "draft_n": null,
+        "draft_n_accepted": null,
+        "accept_rate": null,
+        "prompt_per_second": 1505.34,
+        "prompt_ms": 5736.9,
+        "prompt_n": 8636,
+        "cache_n": 0,
+        "text_head": " Laud- ✅ performance value Courierguadiu diuutjforvjbjbjb ,jvjbjbjbjbjbjbjbjbjbj"
+      },
+      {
+        "wall_s": 8.634,
+        "completion_tokens": 256,
+        "prompt_tokens": 8636,
+        "wall_decode_tps": 29.65,
+        "predicted_per_second": 103.47,
+        "predicted_n": 256,
+        "draft_n": null,
+        "draft_n_accepted": null,
+        "accept_rate": null,
+        "prompt_per_second": 1400.42,
+        "prompt_ms": 6166.7,
+        "prompt_n": 8636,
+        "cache_n": 0,
+        "text_head": "faz\n\n223400000000000000000000000000000000000000000000000000000000000000000000000"
+      }
+    ],
+    "prefill_8k": [
+      {
+        "wall_s": 52.485,
+        "completion_tokens": 8,
+        "prompt_tokens": 35134,
+        "wall_decode_tps": 0.15,
+        "predicted_per_second": 0.46,
+        "predicted_n": 8,
+        "draft_n": null,
+        "draft_n_accepted": null,
+        "accept_rate": null,
+        "prompt_per_second": 944.25,
+        "prompt_ms": 37208.3,
+        "prompt_n": 35134,
+        "cache_n": 0,
+        "text_head": "!!!!!!!!"
+      },
+      {
+        "wall_s": 17.992,
+        "completion_tokens": 8,
+        "prompt_tokens": 35134,
+        "wall_decode_tps": 0.44,
+        "predicted_per_second": 0.46,
+        "predicted_n": 8,
+        "draft_n": null,
+        "draft_n_accepted": null,
+        "accept_rate": null,
+        "prompt_per_second": 2.69,
+        "prompt_ms": 2605.0,
+        "prompt_n": 7,
+        "cache_n": 35127,
+        "text_head": "!!!!!!!!"
+      }
+    ]
+  }
+}
