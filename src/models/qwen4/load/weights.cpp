@@ -197,8 +197,8 @@ LoopWeights bind_loop(Bindings& b, const Config& config) {
     LoopWeights out;
     out.state_norm = b.parameter("loop/entry/state_norm", {W}, {});
     out.anchor_norm = b.parameter("loop/entry/anchor_norm", {W}, {});
-    out.down        = b.parameter("loop/entry/down", {2 * W, R}, {});
-    out.up          = b.parameter("loop/entry/up", {R, W}, {});
+    out.down        = b.parameter("loop/entry/down", {R, 2 * W}, {});
+    out.up          = b.parameter("loop/entry/up", {W, R}, {});
     out.state_gate.base      = b.parameter("loop/entry/state_gate", {W}, {});
     out.state_gate.pass      = b.parameter("loop/entry/state_gate_pass", {slots, W}, {});
     out.state_gate.remaining = b.parameter("loop/entry/state_gate_remaining", {slots, W}, {});
@@ -210,8 +210,8 @@ LoopWeights bind_loop(Bindings& b, const Config& config) {
         const auto prefix = "loop/layers/" + std::to_string(layer) + "/mixer/";
         LoopMixerWeights m;
         m.norm  = b.parameter(prefix + "norm", {W}, {});
-        m.down  = b.parameter(prefix + "down", {W, MR}, {});
-        m.up    = b.parameter(prefix + "up", {MR, W}, {});
+        m.down  = b.parameter(prefix + "down", {MR, W}, {});
+        m.up    = b.parameter(prefix + "up", {W, MR}, {});
         m.kappa.base      = b.parameter(prefix + "kappa", {W}, {});
         m.kappa.pass      = b.parameter(prefix + "kappa_pass", {slots, W}, {});
         m.kappa.remaining = b.parameter(prefix + "kappa_remaining", {slots, W}, {});

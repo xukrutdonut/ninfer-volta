@@ -1,4 +1,6 @@
 #include "models/qwen4/execution/text.h"
+#include <cstdio>
+#include <cstdlib>
 #include "models/qwen4/execution/ffn.h"
 #include "models/qwen4/execution/gdn.h"
 #include "models/qwen4/execution/qsa.h"
@@ -263,7 +265,8 @@ void project_head(const Tensor& sample, const LinearParameters& head, Tensor& lo
 }
 
 bool TextRun::loop_active() const {
-    return parameters_.profile->config.loop.has_value();
+    const auto& loop = parameters_.profile->config.loop;
+    return loop.has_value() && loop->looping();
 }
 
 std::uint32_t TextRun::state_slot(std::uint32_t layer) const {
@@ -306,8 +309,8 @@ void TextRun::loop_enter(std::uint32_t pass) {
     const auto down        = parameter_tensor(parameters_.model.weight(w.down));
     const auto up          = parameter_tensor(parameters_.model.weight(w.up));
     const auto gate_row    = [W, &loop, pass](const Tensor& base, const Tensor& table) {
-        return ops::LoopGateRow{base, table.slice(0, loop.pass_slot(pass), W),
-                                table.slice(0, loop.remaining_slot(pass), W)};
+        return ops::LoopGateRow{base, table.slice(1, loop.pass_slot(pass), 1).view({W}),
+                                table.slice(1, loop.remaining_slot(pass), 1).view({W})};
     };
     ops::loop_stack_entry(roots_.loop_anchor, roots_.loop_previous, S, state_norm, anchor_norm,
                           down, up, gate_row(parameter_tensor(parameters_.model.weight(w.state_gate.base)),
@@ -341,8 +344,8 @@ void TextRun::loop_mixer(std::uint32_t layer, std::uint32_t pass) {
     const auto down  = parameter_tensor(parameters_.model.weight(m.down));
     const auto up    = parameter_tensor(parameters_.model.weight(m.up));
     const auto gate  = [W, &loop, pass](const Tensor& base, const Tensor& table) {
-        return ops::LoopGateRow{base, table.slice(0, loop.pass_slot(pass), W),
-                                table.slice(0, loop.remaining_slot(pass), W)};
+        return ops::LoopGateRow{base, table.slice(1, loop.pass_slot(pass), 1).view({W}),
+                                table.slice(1, loop.remaining_slot(pass), 1).view({W})};
     };
     const std::array<ops::LoopMixDown, 1> mixers{ops::LoopMixDown{norm, down}};
     ops::loop_stack_mix_project(roots_.loop_previous, S, mixers,

@@ -342,8 +342,8 @@ Config parse_config(const artifact::Directory& directory, const LoadOptions& opt
         }
         loop.gdn_visit_base = out.text.gdn_layers;
         loop.qsa_visit_base = out.text.qsa_layers;
-        out.text.gdn_layers += (loop.passes - 1) * loop.core_gdn;
-        out.text.qsa_layers += (loop.passes - 1) * loop.core_qsa;
+        out.text.gdn_layers += loop.passes * loop.core_gdn;
+        out.text.qsa_layers += loop.passes * loop.core_qsa;
         out.loop = loop;
     }
     return out;

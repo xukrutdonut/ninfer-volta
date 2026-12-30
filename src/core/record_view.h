@@ -65,7 +65,7 @@ struct StateFieldLayout {
     }
 
     [[nodiscard]] StateFieldLayout layer(std::uint32_t index) const {
-        if (index >= layers) { throw std::out_of_range("State field layer is out of range"); }
+        if (index >= layers) { throw std::out_of_range("State field layer is out of range: layer=" + std::to_string(index) + " layers=" + std::to_string(layers)); }
         auto result = *this;
         result.tensor.region.offset += static_cast<std::size_t>(index) * layer_stride;
         result.layers = 1;
